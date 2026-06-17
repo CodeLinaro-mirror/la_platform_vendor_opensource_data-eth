@@ -20,6 +20,7 @@ obj-$(CONFIG_QPS615) += drivers/qps615/src/
 obj-$(CONFIG_QPS615_IOSS) += drivers/qps615_ioss/
 obj-$(CONFIG_QTI_QUIN_GVM) += drivers/emac_ctrl_fe/
 obj-$(CONFIG_EMAC_SHIM) += drivers/emac_shim/
+obj-m += drivers/ethdbg/
 
 ifeq ($(KP_MODULE_ROOT),)
 	KP_MODULE_ROOT=$(KERNEL_SRC)/$(M)
