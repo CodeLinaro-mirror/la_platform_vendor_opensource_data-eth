@@ -33,6 +33,11 @@ struct stmmac_ioss_device {
 
 struct stmmac_ioss_device *pstmmac_dev[ETH_MAX_NICS];
 
+static bool stmmac_is_best_effort_tc(const struct qos_struct *qos_table)
+{
+	return !!(qos_table->pipe_map.pipe_to_tc_mapping_tx[SW_BE_TX_QUEUE] & BIT(BE_CBS_TC15_PRIO));
+}
+
 static u32 stmmac_ioss_get_ring_size(struct stmmac_ioss_device *stmmac_dev, int queue,
 				     enum ioss_channel_dir dir, u32 default_size)
 {
@@ -1747,7 +1752,9 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 				goto err_bw_exhaust;
 			}
 
-			if (tx_avail > 1) {
+			if (temp_tx->tc_prio == BE_CBS_TC15_PRIO) {
+				channel = SW_BE_TX_QUEUE;
+			} else if (tx_avail > 1) {
 				channel = tx_avail;
 				tx_avail--;
 			}
@@ -1790,7 +1797,10 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 			goto err_inval_interface;
 		}
 
-		for (i = priv->plat->tx_queues_to_use - 1; i > 1; i--) {
+		for (i = priv->plat->tx_queues_to_use - 1; i > 0; i--) {
+			if (i == SW_BE_TX_QUEUE && !stmmac_is_best_effort_tc(&qos_tables))
+					continue;
+
 			if (qos_tables.tx_routing_info[i].mode_to_use == MTL_QUEUE_AVB) {
 				qos_tables.tx_routing_info[i].idle_slope = intf_width*1024*qos_tables.tx_routing_info[i].acc_bw/priv->speed;
 				qos_tables.tx_routing_info[i].send_slope = (priv->speed - qos_tables.tx_routing_info[i].acc_bw)*intf_width*1024/priv->speed;
@@ -1810,11 +1820,9 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 			stmmac_backup_pcp(priv, &qos_tables);
 
 		for (i = 0; i < priv->plat->tx_queues_to_use; i++) {
-			if (i < 2) {
+			if (i < 1) {
 				map_info.qos_pipe_mapping.pipe_to_tc_mapping_tx[0] = 0;
-				map_info.qos_pipe_mapping.pipe_to_tc_mapping_tx[1] = 0;
 				map_info.qos_pipe_mapping.is_tx_tc_sw[0] = 0;
-				map_info.qos_pipe_mapping.is_tx_tc_sw[1] = 1;
 			} else {
 				map_info.qos_pipe_mapping.pipe_to_tc_mapping_tx[i] = qos_tables.pipe_map.pipe_to_tc_mapping_tx[i];
 				map_info.qos_pipe_mapping.is_tx_tc_sw[i] = qos_tables.tx_channel_info[i] == IOSS_QOS_HW_PATH? 0: 1;
@@ -1866,7 +1874,7 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 			break;
 		}
 	}
-	for (i = 2; i < priv->plat->tx_queues_to_use; i++) {
+	for (i = 1; i < priv->plat->tx_queues_to_use; i++) {
 		/* A new TX TC might be added or deleted*/
 		if (map_info.qos_pipe_mapping.is_tx_tc_sw[i] != priv->is_tx_sw[i] &&
 		    map_info.qos_pipe_mapping.pipe_to_tc_mapping_tx[i])  {
@@ -2339,9 +2347,13 @@ static int stmmac_request_qos(struct ioss_device *idev)
 			}
 		}
 		/* Check if we need to configure a SW channel to HW */
-		for (i = 2; i < priv->plat->tx_qos_queues_to_use; i++) {
+		for (i = 1; i < priv->plat->tx_qos_queues_to_use; i++) {
 			if (!qos_tables.tx_channel_info[i])
 				continue;
+
+			if (i == SW_BE_TX_QUEUE && !stmmac_is_best_effort_tc(&qos_tables))
+				continue;
+
 			is_sw = qos_tables.tx_channel_info[i] == IOSS_QOS_SW_PATH ? 1: 0;
 			if (is_sw != priv->is_tx_sw[i]) {
 				/* configure tx channel as HW */
