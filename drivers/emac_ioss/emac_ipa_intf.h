@@ -563,6 +563,13 @@ void stmmac_backup_pcp(struct stmmac_priv *priv, struct qos_struct *qos_table_in
  */
 void stmmac_configure_tx_queue(struct stmmac_priv *priv, u8 queue, u8 txmode);
 
+/* stmmac_update_q2tcmap - map an MTL Tx queue to a hardware traffic class
+ * @priv: stmmac private data
+ * @queue: MTL Tx queue index
+ * @hw_tc: hardware traffic class
+ */
+void stmmac_update_q2tcmap(struct stmmac_priv *priv, u32 queue, u32 hw_tc);
+
 /* stmmac qos tx routing strategy
  * param[in] ndev : stmmac netdev data structure
  */
