@@ -4,9 +4,15 @@
 
 set -e
 
-# Check that one interface is provided
-if [ $# -ne 1 ]; then
-	echo "Usage: $0 <interface>"
+if [ $# -eq 1 ]; then
+	event="BIND"
+	interface="$1"
+elif [ $# -eq 2 ]; then
+	interface="$1"
+	event="$2"
+else
+	echo "Usage: $0 <interface> <BIND|UNBIND|IFF_UP|IFF_DOWN|LINK_UP|LINK_DOWN>"
+	echo "       $0 <interface>"
 	exit 1
 fi
 
@@ -37,6 +43,13 @@ set_rps_cpus() {
 	fi
 
 	echo "$rps_mask" > /sys/class/net/"$interface"/queues/rx-0/rps_cpus
+}
+
+# Function to reset RPS CPUs to default (no CPU affinity)
+reset_rps_cpus() {
+	local interface="$1"
+
+	echo 0 > /sys/class/net/"$interface"/queues/rx-0/rps_cpus
 }
 
 # Function to enable NAPI threaded mode
@@ -81,6 +94,12 @@ set_rss() {
 	ethtool -X "$interface" equal 4 start 0
 }
 
+# Function to re-enable PCF forwarding
+enable_pcf() {
+	local iface="$1"
+	ethtool --set-priv-flags "$iface" forward-pause-frames on
+}
+
 # Map all traffic to TX queues 0-3 via mqprio
 set_mqprio() {
 	local interface="$1"
@@ -92,22 +111,76 @@ set_mqprio() {
 		hw 0
 }
 
+reset_mqprio() {
+	local interface="$1"
+
+	if tc qdisc show dev "$interface" | grep -q "mqprio"; then
+		tc qdisc del dev "$interface" root
+	fi
+}
+
+handle_bind() {
+	local interface="$1"
+	set_mqprio "$interface"
+	disable_pcf "$interface"
+	disable_eee "$interface"
+	set_mac_irq_affinity "$interface"
+	set_rps_cpus "$interface"
+	set_napi_threaded "$interface"
+	ethtool -K "$interface" rx-udp-gro-forwarding on
+	set_rss "$interface"
+	# Program tc and RSS before IPA is connected; otherwise IOSS may clear the
+	# XPS mask or enable RSS while IPA is connected.
+	echo 1 > /sys/class/net/"$interface"/suspend_ipa_offload || true
+	echo 0 > /sys/class/net/"$interface"/suspend_ipa_offload || true
+}
+
+handle_unbind() {
+	local interface="$1"
+	reset_mqprio "$interface"
+	enable_pcf "$interface"
+	reset_rps_cpus "$interface"
+}
+
+handle_iff_down() {
+	local interface="$1"
+	# Reserved for future interface down parameters
+	:
+}
+
+handle_iff_up() {
+	local interface="$1"
+	# Reserved for future interface up parameters
+	:
+}
+
+handle_link_up() {
+	local interface="$1"
+	# Reserved for future link up parameters
+	:
+}
+
+handle_link_down() {
+	local interface="$1"
+	# Reserved for future link down parameters
+	:
+}
+
 # Validate the driver
-if [ /sys/class/net/"$1"/device/driver -ef /sys/bus/platform/drivers/qcom-ethqos ]; then
-	# Validate the interface value
-	if [ "$1" = "eth0" ] || [ "$1" = "eth1" ] || [ "$1" = "eth2" ]; then
-		set_mqprio "$1"
-		disable_pcf "$1"
-		disable_eee "$1"
-		set_mac_irq_affinity "$1"
-		set_rps_cpus "$1"
-		set_napi_threaded "$1"
-		ethtool -K "$1" rx-udp-gro-forwarding on
-		set_rss "$1"
-		# Program tc and RSS before IPA is connected; otherwise IOSS may clear the
-		# XPS mask or enable RSS while IPA is connected.
-		echo 1 > /sys/class/net/"$1"/suspend_ipa_offload || true
-		echo 0 > /sys/class/net/"$1"/suspend_ipa_offload || true
+if [ /sys/class/net/"$interface"/device/driver -ef /sys/bus/platform/drivers/qcom-ethqos ]; then
+	if [ "$interface" = "eth0" ] || [ "$interface" = "eth1" ] || [ "$interface" = "eth2" ]; then
+		case "$event" in
+			BIND)             handle_bind "$interface" ;;
+			UNBIND)           handle_unbind "$interface" ;;
+			IFF_UP)           handle_iff_up "$interface" ;;
+			IFF_DOWN)         handle_iff_down "$interface" ;;
+			LINK_UP)          handle_link_up "$interface" ;;
+			LINK_DOWN)        handle_link_down "$interface" ;;
+			*)
+				echo "Error: Unknown event '$event'. Use BIND|UNBIND|IFF_UP|IFF_DOWN|LINK_UP|LINK_DOWN."
+				exit 1
+				;;
+		esac
 	else
 		echo "Error: Invalid interface. Only 'eth0', 'eth1', or 'eth2' are allowed."
 		exit 1
