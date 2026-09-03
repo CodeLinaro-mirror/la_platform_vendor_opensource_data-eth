@@ -661,6 +661,17 @@ static int stmmac_ioss_update_skb(struct ioss_channel *ch, struct sk_buff *skb)
 	return 0;
 }
 
+static void stmmac_ipa_offload_status(struct ioss_interface *iface)
+{
+	struct net_device *ndev = ioss_iface_to_netdev(iface);
+	struct stmmac_priv *priv = netdev_priv(ndev);
+
+	if (iface->state == IOSS_IF_ST_ONLINE)
+		priv->is_ipa_offload_suspended = false;
+	else
+		priv->is_ipa_offload_suspended = true;
+}
+
 static int stmmac_get_rx_tc_info(struct list_head *rx_qos, enum data_path path)
 {
 	int tc_cnt = 0;
@@ -3031,6 +3042,7 @@ static struct ioss_driver_ops stmmac_ioss_ops = {
 	.get_channel_statistics = stmmac_ioss_channel_statistics,
 	.get_channel_status = stmmac_ioss_channel_status,
 	.update_skb = stmmac_ioss_update_skb,
+	.get_ipa_offload_status = stmmac_ipa_offload_status,
 };
 
 bool stmmac_driver_match(struct device *dev)
