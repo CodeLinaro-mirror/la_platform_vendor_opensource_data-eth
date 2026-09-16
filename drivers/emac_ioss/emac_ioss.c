@@ -1393,7 +1393,7 @@ static int stmmac_get_cbs_avail_bw(int speed)
 		bw_avail = 90;
 		break;
 	case SPEED_10:
-		bw_avail = -1;
+		bw_avail = 9;
 		break;
 	default:
 		bw_avail = 0;
