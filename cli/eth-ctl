@@ -13,7 +13,7 @@ EMAC_ID=0
 PCS_ID=1
 SERDES_ID=2
 PLATFORM_DEVICES_ID=3
-EMAC_STATE_DIR="/tmp/eth-cfg"
+EMAC_STATE_DIR="/tmp/eth-ctl"
 
 SYSFS_DIRS=(
 	[0]="/sys/bus/platform/drivers/qcom-ethqos"
@@ -31,17 +31,17 @@ DEVICE_SUFFIXES=(
 print_usage() {
 	echo "
 Usage:
-	eth-cfg <action> <dev> [optional params]
+	eth-ctl <action> <dev> [optional params]
 
-	eth-cfg configure DEV [CONFIG-PARAMS]
+	eth-ctl configure DEV [CONFIG-PARAMS]
 
 		CONFIG-PARAMS := [ --ipa-offload <enable|disable> ]
 
-	eth-cfg show DEV
+	eth-ctl show DEV
 
-	eth-cfg unbind DEV
+	eth-ctl unbind DEV
 
-	eth-cfg bind DEV
+	eth-ctl bind DEV
 	"
 }
 
