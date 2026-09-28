@@ -67,21 +67,21 @@ disable_pcf() {
 	ethtool --set-priv-flags "$iface" forward-pause-frames off
 }
 
-# Configure RSS indirection evenly across RX queues 1-4
+# Configure RSS indirection evenly across RX queues 0-3
 set_rss() {
 	local interface="$1"
 
-	ethtool -X "$interface" equal 4 start 1
+	ethtool -X "$interface" equal 4 start 0
 }
 
-# Map all traffic to TX queues 0-4 via mqprio
+# Map all traffic to TX queues 0-3 via mqprio
 set_mqprio() {
 	local interface="$1"
 
 	tc qdisc add dev "$interface" root mqprio \
 		num_tc 1 \
 		map 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \
-		queues 5@0 \
+		queues 4@0 \
 		hw 0
 }
 
