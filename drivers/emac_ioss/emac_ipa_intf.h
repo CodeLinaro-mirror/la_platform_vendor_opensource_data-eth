@@ -221,7 +221,7 @@ struct filter_map_info {
 
 struct tx_route_info {
 	u8 channel;
-	u16 acc_bw;
+	u32 acc_bw; /* Kbps */
 	u8 mode_to_use;
 	unsigned int idle_slope;
 	unsigned int send_slope;
@@ -239,7 +239,7 @@ struct qos_struct {
 	enum action tx_channel_info[MTL_MAX_TX_QUEUES];
 	u8 backup_pcp_map[MTL_MAX_RX_QUEUES];
 	u16 backup_rx_fifo_size[MTL_MAX_RX_QUEUES];
-	u16 bw_allocated[MTL_MAX_TX_QUEUES];
+	u32 bw_allocated[MTL_MAX_TX_QUEUES]; /* Kbps */
 	u8 queue_to_pcp_map[MTL_MAX_RX_QUEUES];
 	u8 queue_to_ch_map[MTL_MAX_RX_QUEUES];
 	u8 tc_to_queue_map[8];
