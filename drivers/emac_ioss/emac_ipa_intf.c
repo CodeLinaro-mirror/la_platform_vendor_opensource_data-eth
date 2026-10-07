@@ -1858,6 +1858,9 @@ ssize_t stmmac_intf_width(struct stmmac_priv *priv)
 	case SPEED_100:
 		intf_width = 4;
 		break;
+	case SPEED_10:
+		intf_width = 4;
+		break;
 	default:
 		return -EOPNOTSUPP;
 	}
