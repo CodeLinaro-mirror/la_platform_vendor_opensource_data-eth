@@ -38,6 +38,14 @@
 #define EMAC_HW_v3_1_0 0x30010000
 #define EMAC_HW_v4_0_0 0x40000000
 
+#define IPA_BE_TX_QUEUE		0
+#define SW_BE_TX_QUEUE		1
+
+#define BE_CBS_EMAC_TC0		0
+#define BE_CBS_EMAC_TC1		1
+
+#define BE_CBS_TC15_PRIO	15
+
 /* Supporting MACROs for SCM API's */
 #define EMAC_SELECT_ALLCH		0xFFFF
 #define EMAC_CHANNEL_INTR_EN	(0x1 << 31)

@@ -1876,7 +1876,7 @@ void stmmac_config_qos_cbs(struct stmmac_priv *priv, struct qos_struct *qos_tabl
 {
 	int i = 0;
 
-	for (i = 2; i < priv->plat->tx_queues_to_use; i++) {
+	for (i = 1; i < priv->plat->tx_queues_to_use; i++) {
 		/* Configure queues for CBS*/
 		ioss_qos_dev_log(NULL, "[iemac qos]: queue %d config = %d\n",
 			         i, qos_table_info->tx_routing_info[i].mode_to_use);
