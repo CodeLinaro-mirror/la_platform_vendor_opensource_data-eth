@@ -26,9 +26,18 @@ int stmmac_ioss_stats_init(struct ioss_device *idev);
 void stmmac_ioss_stats_deinit(struct ioss_device *idev);
 int stmmac_ioss_device_statistics(struct ioss_device *idev,
 				  struct ioss_device_stats *statistics);
+int stmmac_ioss_device_statistics_ethtool(struct ioss_device *idev,
+					  struct ioss_device_stats *statistics,
+					  const struct ioss_ethtool_stats *estats);
 int stmmac_ioss_channel_statistics(struct ioss_channel *ch,
 				   struct ioss_channel_stats *statistics);
+int stmmac_ioss_channel_statistics_ethtool(struct ioss_channel *ch,
+					   struct ioss_channel_stats *statistics,
+					   const struct ioss_ethtool_stats *estats);
 int stmmac_ioss_channel_status(struct ioss_channel *ch,
 			       struct ioss_channel_status *status);
+int stmmac_ioss_channel_status_ethtool(struct ioss_channel *ch,
+				       struct ioss_channel_status *status,
+				       const struct ioss_ethtool_stats *estats);
 
 #endif /* __STMMAC_IOSS_H__ */

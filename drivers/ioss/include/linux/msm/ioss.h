@@ -39,9 +39,10 @@
  *   9	    - Added QOS Support (legacy). *Removed
  *  10	    - Added QOS Support (ioss_ipa_set_tc_bmap)
  *  11	    - Added IPA TX offload support
+ *  12	    - Added ethtool-specific statistics callbacks
  */
 
-#define IOSS_API_VER 11
+#define IOSS_API_VER 12
 #define IOSS_SUBSYS "ioss"
 
 #define __ioss_log_msg(ipcbuf, fmt, args...) \
@@ -349,6 +350,9 @@ struct ioss_ch_stats {
 	u64 tx_wm_space_free; /* snapshot: free stop-WM slots (computed at read) */
 	u64 tx_net_lock_bh;   /* times TX callback held netif_tx_lock_bh for -ENOSPC sync */
 	u64 rx_ipa_cb;        /* IPA RX exception callbacks */
+	u64 rx_exp_packets;   /* RX exception packets from IPA */
+	u64 rx_exp_bytes;     /* RX exception bytes from IPA */
+	u64 rx_exp_drops;     /* RX exception drops */
 	u64 rx_net_err;      /* netif_receive_skb drops in exception path */
 };
 
@@ -583,6 +587,11 @@ struct ioss_channel_status {
 	u64 tail_ptr;
 };
 
+struct ioss_ethtool_stats {
+	u64 *data;
+	int count;
+};
+
 #define ioss_ch_dev(ch) ioss_iface_dev(ch->iface)
 
 #define ioss_for_each_valid_channel(ch, iface) \
@@ -763,6 +772,15 @@ struct ioss_driver_ops {
 				      struct ioss_channel_stats *stats);
 	int (*get_channel_status)(struct ioss_channel *ch,
 				  struct ioss_channel_status *status);
+	int (*get_device_statistics_ethtool)(struct ioss_device *idev,
+					     struct ioss_device_stats *stats,
+					     const struct ioss_ethtool_stats *estats);
+	int (*get_channel_statistics_ethtool)(struct ioss_channel *ch,
+					      struct ioss_channel_stats *stats,
+					      const struct ioss_ethtool_stats *estats);
+	int (*get_channel_status_ethtool)(struct ioss_channel *ch,
+					  struct ioss_channel_status *status,
+					  const struct ioss_ethtool_stats *estats);
 	int (*receive_skb)(struct ioss_channel *ch, struct sk_buff *skb);
 	int (*update_skb)(struct ioss_channel *ch, struct sk_buff *skb);
 	void (*xmit_done)(struct ioss_channel *ch, struct sk_buff *skb, int status, bool wake_queue);

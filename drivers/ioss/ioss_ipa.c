@@ -83,10 +83,14 @@ static void ioss_ipa_rx_callback(void *priv, enum ipa_dp_evt_type evt, unsigned 
 
 	skb->protocol = eth_type_trans(skb, ioss_iface_to_netdev(iface));
 	skb_set_queue_mapping(skb, ch->queue_number);
+	ch->stats.rx_exp_packets++;
+	ch->stats.rx_exp_bytes += skb->len;
 
 	if (idrv && idrv->ops->receive_skb) {
-		if (ioss_dev_op(idev, receive_skb, ch, skb))
+		if (ioss_dev_op(idev, receive_skb, ch, skb)) {
+			ch->stats.rx_exp_drops++;
 			ch->stats.rx_net_err++;
+		}
 		return;
 	}
 
@@ -95,6 +99,7 @@ static void ioss_ipa_rx_callback(void *priv, enum ipa_dp_evt_type evt, unsigned 
 	iface->exception_stats.rx_bytes += skb->len;
 	ioss_dev_op(idev, update_skb, ch, skb);
 	if (netif_rx(skb) == NET_RX_DROP) {
+		ch->stats.rx_exp_drops++;
 		iface->exception_stats.rx_drops++;
 		ch->stats.rx_net_err++;
 	}
