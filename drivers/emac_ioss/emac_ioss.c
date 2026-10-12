@@ -1501,6 +1501,7 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 	u8 tx_hw_qos_ch_available = 0;
 	u8 old_tx_queue_pcp_map[MTL_MAX_TX_QUEUES];
 	ssize_t intf_width;
+	u64 speed_kbps;
 
         if (!priv->plat->qos_supported) {
                 map_info.qos_response_status  = QOS_COMMIT_FAIL;
@@ -1523,6 +1524,8 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 	}
 
 	memset(&qos_tables, 0, sizeof(struct qos_struct));
+	for (i = 1; i < priv->plat->tx_queues_to_use; i++)
+		qos_tables.tx_routing_info[i].mode_to_use = MTL_QUEUE_DCB;
 	INIT_LIST_HEAD(&qos_tables.pcp_route_table);
 	INIT_LIST_HEAD(&qos_tables.flt_to_app);
 	map_info.qos_response_status = QOS_COMMIT_EMPTY;
@@ -1782,8 +1785,7 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 			qos_tables.pipe_map.pipe_to_tc_mapping_tx[channel] = 1 << temp_tx->tc_prio;
 			qos_tables.tx_routing_info[channel].acc_bw = temp_tx->bw_allocated;
 			/* As qos_tables is global and we are memsetting to 0 after clear, default mode to use should be MTL_QUEUE_AVB*/
-			if (qos_tables.tx_routing_info[channel].acc_bw &&
-			    (qos_tables.tx_routing_info[channel].mode_to_use != MTL_QUEUE_DCB))
+			if (qos_tables.tx_routing_info[channel].acc_bw)
 				qos_tables.tx_routing_info[channel].mode_to_use = MTL_QUEUE_AVB;
 			else
 				qos_tables.tx_routing_info[channel].mode_to_use = MTL_QUEUE_DCB;
@@ -1819,18 +1821,16 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 
 		for (i = priv->plat->tx_queues_to_use - 1; i > 0; i--) {
 			if (i == SW_BE_TX_QUEUE && !stmmac_is_best_effort_tc(&qos_tables))
-					continue;
+				continue;
 
-			if (qos_tables.tx_routing_info[i].mode_to_use == MTL_QUEUE_AVB) {
-				u64 speed_kbps = (u64)priv->speed * 1000;
+			speed_kbps = (u64)priv->speed * 1000;
 
-				qos_tables.tx_routing_info[i].idle_slope = div_u64((u64)intf_width * 1024 *
-					qos_tables.tx_routing_info[i].acc_bw, speed_kbps);
-				qos_tables.tx_routing_info[i].send_slope = div_u64((speed_kbps -
-					qos_tables.tx_routing_info[i].acc_bw) * intf_width * 1024, speed_kbps);
-				qos_tables.tx_routing_info[i].hi_credit = MAX_INTERFERENCE_SIZE*8*1024;
-				qos_tables.tx_routing_info[i].low_credit = (-1)*MAX_FRAME_SIZE*8*1024;
-			}
+			qos_tables.tx_routing_info[i].idle_slope = div_u64((u64)intf_width * 1024 *
+				qos_tables.tx_routing_info[i].acc_bw, speed_kbps);
+			qos_tables.tx_routing_info[i].send_slope = div_u64((speed_kbps -
+				qos_tables.tx_routing_info[i].acc_bw) * intf_width * 1024, speed_kbps);
+			qos_tables.tx_routing_info[i].hi_credit = MAX_INTERFERENCE_SIZE*8*1024;
+			qos_tables.tx_routing_info[i].low_credit = (-1)*MAX_FRAME_SIZE*8*1024;
 		}
 		/*end tx allocation*/
 
