@@ -1911,7 +1911,7 @@ void stmmac_config_qos_cbs(struct stmmac_priv *priv, struct qos_struct *qos_tabl
 							 qos_table_info->tx_routing_info[i].idle_slope,
 							 qos_table_info->tx_routing_info[i].hi_credit,
 					  		 qos_table_info->tx_routing_info[i].low_credit);
-			ioss_qos_dev_log(NULL, "[iemac qos]: queue %d bw applied = %d\n",
+			ioss_qos_dev_log(NULL, "[iemac qos]: queue %d bw applied = %u\n",
 			         i, qos_table_info->tx_routing_info[i].acc_bw);
 		}
 	}

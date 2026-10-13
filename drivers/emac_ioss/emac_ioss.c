@@ -15,6 +15,7 @@
 #include <linux/module.h>
 #include <linux/debugfs.h>
 #include <linux/minmax.h>
+#include <linux/math64.h>
 #include "stmmac.h"
 #include "ioss.h"
 #include "emac_ipa_intf.h"
@@ -161,11 +162,11 @@ static struct notifier_block qcom_va_md_dma_notif_blk = {
 	.priority = INT_MAX,
 };
 
-static void qos_adjust_txq_cbs_bw(struct list_head *qos_tx, u16 available_bw)
+static void qos_adjust_txq_cbs_bw(struct list_head *qos_tx, u32 available_bw)
 {
 	struct qos_routing_tx *temp_tx;
-	int total_min_bw = 0, total_allocated_bw = 0, remaining_bw = 0;
-	u16 min_bw, max_bw;
+	u32 total_min_bw = 0, total_allocated_bw = 0, remaining_bw = 0;
+	u32 min_bw, max_bw;
 
 	list_for_each_entry(temp_tx, qos_tx, node) {
 	if (temp_tx->disabled)
@@ -173,22 +174,22 @@ static void qos_adjust_txq_cbs_bw(struct list_head *qos_tx, u16 available_bw)
         total_min_bw += temp_tx->cbs_bw.low_bw;
     }
 
-    ioss_qos_dev_log(NULL, "[ioss qos] aggr min bw = %d",total_min_bw);
+    ioss_qos_dev_log(NULL, "[ioss qos] aggr min bw = %u",total_min_bw);
     list_for_each_entry(temp_tx, qos_tx, node) {
 		if (temp_tx->disabled)
 			continue;
 		min_bw = temp_tx->cbs_bw.low_bw;
 		max_bw = temp_tx->cbs_bw.high_bw;
 		total_min_bw -= temp_tx->cbs_bw.low_bw;
-		ioss_qos_dev_log(NULL, "[ioss qos] aggr min bw = %d",total_min_bw);
-		ioss_qos_dev_log(NULL, "[ioss qos] TC%d ==> MinBW = %d MaxBW = %d TotalCapacity = %d total_allocated_bw = %d",
+		ioss_qos_dev_log(NULL, "[ioss qos] aggr min bw = %u",total_min_bw);
+		ioss_qos_dev_log(NULL, "[ioss qos] TC%d ==> MinBW = %u MaxBW = %u TotalCapacity = %u total_allocated_bw = %u",
 				 temp_tx->tc_prio, min_bw,max_bw, (available_bw - total_allocated_bw), total_allocated_bw);
 
 		remaining_bw = min(max_bw, (available_bw - total_min_bw - total_allocated_bw));
 		temp_tx->bw_allocated = max(min_bw, remaining_bw);
 		total_allocated_bw += temp_tx->bw_allocated;
 		qos_tables.bw_allocated[temp_tx->tc_prio] = temp_tx->bw_allocated;
-		ioss_qos_dev_log(NULL, "[ioss qos] Alloted BW for TC%d = %d", temp_tx->tc_prio, temp_tx->bw_allocated);
+		ioss_qos_dev_log(NULL, "[ioss qos] Alloted BW for TC%d = %u", temp_tx->tc_prio, temp_tx->bw_allocated);
     }
 }
 
@@ -1748,6 +1749,7 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 			ioss_qos_dev_err(idev, "Invalid Speed for QOS\n");
 			goto err_inval_speed;
 		}
+		bw_avail *= 1000;
 
 		// Check if minimum bw requirement can be sufficed for all TC
 		list_for_each_entry_safe(temp_tx, temp_tx_next, qos_tx, node) {
@@ -1776,7 +1778,7 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 				channel = tx_avail;
 				tx_avail--;
 			}
-			ioss_qos_dev_log(idev, "allocated bw for tc = %d, ch %d = %d\n", temp_tx->tc_prio, channel, temp_tx->bw_allocated);
+			ioss_qos_dev_log(idev, "allocated bw for tc = %d, ch %d = %u\n", temp_tx->tc_prio, channel, temp_tx->bw_allocated);
 			qos_tables.pipe_map.pipe_to_tc_mapping_tx[channel] = 1 << temp_tx->tc_prio;
 			qos_tables.tx_routing_info[channel].acc_bw = temp_tx->bw_allocated;
 			/* As qos_tables is global and we are memsetting to 0 after clear, default mode to use should be MTL_QUEUE_AVB*/
@@ -1820,8 +1822,12 @@ static struct response stmmac_prepare_qos_info(struct ioss_device *idev, struct 
 					continue;
 
 			if (qos_tables.tx_routing_info[i].mode_to_use == MTL_QUEUE_AVB) {
-				qos_tables.tx_routing_info[i].idle_slope = intf_width*1024*qos_tables.tx_routing_info[i].acc_bw/priv->speed;
-				qos_tables.tx_routing_info[i].send_slope = (priv->speed - qos_tables.tx_routing_info[i].acc_bw)*intf_width*1024/priv->speed;
+				u64 speed_kbps = (u64)priv->speed * 1000;
+
+				qos_tables.tx_routing_info[i].idle_slope = div_u64((u64)intf_width * 1024 *
+					qos_tables.tx_routing_info[i].acc_bw, speed_kbps);
+				qos_tables.tx_routing_info[i].send_slope = div_u64((speed_kbps -
+					qos_tables.tx_routing_info[i].acc_bw) * intf_width * 1024, speed_kbps);
 				qos_tables.tx_routing_info[i].hi_credit = MAX_INTERFERENCE_SIZE*8*1024;
 				qos_tables.tx_routing_info[i].low_credit = (-1)*MAX_FRAME_SIZE*8*1024;
 			}
@@ -2817,11 +2823,14 @@ static ssize_t stmmac_show_qos(struct ioss_device *idev, char* buf, struct list_
 			  (tx_node->action == IOSS_QOS_HW_PATH)? "HW" : "SW");
 		strlcat(table, row, TABLE_BUFFER);
 
-		scnprintf(row, ROW_BUFFER, "  %sbw: %u:%u\n", TX_TC_SKIP_PREFIX(tx_node, hw_txch),
-			  tx_node->cbs_bw.low_bw, tx_node->cbs_bw.high_bw);
+		scnprintf(row, ROW_BUFFER, "  %sbw: %u.%03u:%u.%03u\n", TX_TC_SKIP_PREFIX(tx_node, hw_txch),
+			  tx_node->cbs_bw.low_bw / 1000, tx_node->cbs_bw.low_bw % 1000,
+			  tx_node->cbs_bw.high_bw / 1000, tx_node->cbs_bw.high_bw % 1000);
 		strlcat(table, row, TABLE_BUFFER);
 
-		scnprintf(row, ROW_BUFFER, "    bw allocated: %u\n", qos_tables.bw_allocated[tx_node->tc_prio]);
+		scnprintf(row, ROW_BUFFER, "    bw allocated: %u.%03u\n",
+			  qos_tables.bw_allocated[tx_node->tc_prio] / 1000,
+			  qos_tables.bw_allocated[tx_node->tc_prio] % 1000);
 		strlcat(table, row, TABLE_BUFFER);
 		if (tx_node->action == IOSS_QOS_SW_PATH) {
 			scnprintf(row, ROW_BUFFER, "    handle: %u\n", tx_node->handle);
@@ -3062,7 +3071,7 @@ static void stmmac_get_hw_cap(struct ioss_device *idev, struct ioss_qos_hw_caps 
 
 	hw_cap->tx_qos_queues = (priv->plat->tx_qos_queues_to_use - 2);
 	hw_cap->max_link_speed = priv->plat->max_supported_speed;
-	hw_cap->max_usable_bw = stmmac_get_cbs_avail_bw(priv->plat->max_supported_speed);
+	hw_cap->max_usable_bw = stmmac_get_cbs_avail_bw(priv->plat->max_supported_speed) * 1000;
 }
 
 static struct ioss_qos_ops stmmac_qos_ops = {
