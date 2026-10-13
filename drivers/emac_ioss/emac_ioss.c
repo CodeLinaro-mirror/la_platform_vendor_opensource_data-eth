@@ -38,6 +38,24 @@ static bool stmmac_is_best_effort_tc(const struct qos_struct *qos_table)
 	return !!(qos_table->pipe_map.pipe_to_tc_mapping_tx[SW_BE_TX_QUEUE] & BIT(BE_CBS_TC15_PRIO));
 }
 
+static void stmmac_enable_best_effort_aggregate_cbs(struct stmmac_priv *priv)
+{
+	stmmac_configure_tx_queue(priv, IPA_BE_TX_QUEUE, MTL_QUEUE_AVB);
+	stmmac_update_q2tcmap(priv, IPA_BE_TX_QUEUE, BE_CBS_EMAC_TC1);
+	priv->best_effort_cbs_active = true;
+}
+
+static void stmmac_disable_best_effort_aggregate_cbs(struct stmmac_priv *priv)
+{
+	stmmac_configure_tx_queue(priv, IPA_BE_TX_QUEUE, MTL_QUEUE_DCB);
+	stmmac_update_q2tcmap(priv, IPA_BE_TX_QUEUE, BE_CBS_EMAC_TC0);
+
+	stmmac_configure_tx_queue(priv, SW_BE_TX_QUEUE, MTL_QUEUE_DCB);
+	priv->plat->tx_queues_cfg[SW_BE_TX_QUEUE].mode_to_use = MTL_QUEUE_DCB;
+
+	priv->best_effort_cbs_active = false;
+}
+
 static u32 stmmac_ioss_get_ring_size(struct stmmac_ioss_device *stmmac_dev, int queue,
 				     enum ioss_channel_dir dir, u32 default_size)
 {
@@ -2381,6 +2399,7 @@ static int stmmac_enable_qos(struct ioss_device *idev)
 {
 	struct net_device *ndev = idev->net_dev;
 	struct stmmac_priv *priv = netdev_priv(ndev);
+	bool be_cbs_active;
 
 	ioss_qos_dev_log(idev, "Enter");
 
@@ -2394,6 +2413,15 @@ static int stmmac_enable_qos(struct ioss_device *idev)
 		}
 		/*cbs routing*/
 		stmmac_config_qos_cbs(priv, &qos_tables);
+
+		be_cbs_active = stmmac_is_best_effort_tc(&qos_tables);
+		/* Q1 is pinned to TC1 by construction whenever the BE-aggregate TC
+		 * is active. Q0 (IPA-BE) must join TC1 so both share CBS credit. */
+		if (be_cbs_active && !priv->best_effort_cbs_active)
+			stmmac_enable_best_effort_aggregate_cbs(priv);
+		else if (!be_cbs_active && priv->best_effort_cbs_active)
+			stmmac_disable_best_effort_aggregate_cbs(priv);
+
 		qos_tables.filter_cnt = 0;
 		priv->plat->qos_active = true;
 	}
@@ -2403,7 +2431,6 @@ static int stmmac_enable_qos(struct ioss_device *idev)
 
 static int stmmac_clear_qos(struct ioss_device *idev)
 {
-
 	struct net_device *ndev = idev->net_dev;
 	struct stmmac_priv *priv = netdev_priv(ndev);
 	struct dma_filter_table *dma_filter_node;
@@ -2415,6 +2442,9 @@ static int stmmac_clear_qos(struct ioss_device *idev)
 		priv->plat->qos_active = false;
 	else
 		return 0;
+
+	if (priv->best_effort_cbs_active)
+		stmmac_disable_best_effort_aggregate_cbs(priv);
 
 	/*Go to previous pcp routing*/
 	if (priv->plat->rx_qos_queues_to_use >= 3) {

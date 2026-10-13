@@ -32,6 +32,17 @@
 #define DESC_OVERFLOW_CHECK_BITS 0xFFFFF
 static u8 mac_addr_default[6] = {0x0, 0x0, 0x0, 0x0, 0x0, 0x0};
 
+void stmmac_update_q2tcmap(struct stmmac_priv *priv, u32 queue, u32 hw_tc)
+{
+	if (queue >= priv->plat->tx_queues_to_use) {
+		netdev_err(priv->dev, "%s: ERROR: invalid tx queue %u\n", __func__, queue);
+		return;
+	}
+
+	stmmac_set_tx_queue_tc(priv, priv->ioaddr, queue, hw_tc);
+}
+EXPORT_SYMBOL_GPL(stmmac_update_q2tcmap);
+
 static bool is_valid_default_ch_config(struct channel_info *channel)
 {
 	if (!channel->ezmesh_enabled && !channel->tsn_enabled
