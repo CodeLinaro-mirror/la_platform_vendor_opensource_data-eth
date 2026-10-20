@@ -31,23 +31,13 @@ set_napi_threaded() {
 	local interface="$1"
 	local sysfs_node="/sys/class/net/${interface}/threaded"
 
-	if [ ! -f "$sysfs_node" ]; then
-		echo "Warning: $sysfs_node not found, skipping NAPI threading configuration"
-		return
-	fi
-
 	echo 1 > "$sysfs_node"
 }
 
 # Function to disable PCF (pause control frame) forwarding on the given interface
 disable_pcf() {
 	local iface="$1"
-	if [ ! -d "/sys/class/net/$iface" ]; then
-		return
-	fi
-	if ! ethtool --set-priv-flags "$iface" forward-pause-frames off 2>/dev/null; then
-		echo "Warning: Could not disable PCF on $iface, skipping"
-	fi
+	ethtool --set-priv-flags "$iface" forward-pause-frames off
 }
 
 # Configure RSS indirection evenly across RX queues 1-4
@@ -90,4 +80,3 @@ else
 	echo "Driver not supported"
 	exit 1
 fi
-
