@@ -10,6 +10,19 @@ if [ $# -ne 1 ]; then
 	exit 1
 fi
 
+get_mac_irq_cpu() {
+	local interface="$1"
+
+	case "$interface" in
+	eth0 | eth2)
+		echo 2
+		;;
+	eth1)
+		echo 3
+		;;
+	esac
+}
+
 # Function to change RPS CPUs settings
 set_rps_cpus() {
 	local interface="$1"
@@ -32,6 +45,20 @@ set_napi_threaded() {
 	local sysfs_node="/sys/class/net/${interface}/threaded"
 
 	echo 1 > "$sysfs_node"
+}
+
+# Move MAC IRQs to gold cores to keep common MAC events off the RX channels.
+set_mac_irq_affinity() {
+	local interface="$1"
+	local cpu
+	local irq
+	local affinity_list
+
+	cpu=$(get_mac_irq_cpu "$interface")
+	irq=$(grep -m1 "${interface}:mac" /proc/interrupts | awk '{ sub(/:$/, "", $1); print $1 }')
+
+	affinity_list="/proc/irq/${irq}/smp_affinity_list"
+	echo "$cpu" > "$affinity_list"
 }
 
 # Function to disable PCF (pause control frame) forwarding on the given interface
@@ -64,6 +91,7 @@ if [ /sys/class/net/"$1"/device/driver -ef /sys/bus/platform/drivers/qcom-ethqos
 	if [ "$1" = "eth0" ] || [ "$1" = "eth1" ] || [ "$1" = "eth2" ]; then
 		set_mqprio "$1"
 		disable_pcf "$1"
+		set_mac_irq_affinity "$1"
 		set_rps_cpus "$1"
 		set_napi_threaded "$1"
 		ethtool -K "$1" rx-udp-gro-forwarding on
