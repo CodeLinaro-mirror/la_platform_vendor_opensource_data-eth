@@ -924,6 +924,20 @@ static int eth_qos_mgr_clear_tx_hw(struct eth_qos_mgr_ctx *ctx)
 }
 
 /* Debug/dump formatting helpers. */
+#define ETH_QOS_MGR_DUMP_RULE \
+	"--------------------------------------------------------------------------------\n"
+
+static const struct {
+	enum eth_qos_filter_type type;
+	const char *label;
+} eth_qos_mgr_usage[] = {
+	{ ETH_QOS_FILTER_CBS,       "CBS TCs" },
+	{ ETH_QOS_FILTER_SW_TX_PCP, "TX PCP Filters" },
+	{ ETH_QOS_FILTER_VLAN,      "RX VLAN Filters" },
+	{ ETH_QOS_FILTER_L3L4,      "RX L3/L4 Filters" },
+	{ ETH_QOS_FILTER_PCP,       "RX PCP Filters" },
+};
+
 static const char *eth_qos_mgr_filter_type_str(enum eth_qos_filter_type type)
 {
 	switch (type) {
@@ -942,221 +956,173 @@ static const char *eth_qos_mgr_filter_type_str(enum eth_qos_filter_type type)
 	}
 }
 
-static const char *eth_qos_mgr_q_ch_status_str(enum eth_qos_q_ch_status status)
+static const char *eth_qos_mgr_path_str(bool hw_path)
 {
-	switch (status) {
-	case ETH_QOS_Q_CH_DMA:
-		return "dma";
-	case ETH_QOS_Q_CH_PCP:
-		return "pcp";
-	case ETH_QOS_Q_CH_TX:
-		return "tx";
-	default:
-		return "none";
-	}
+	return hw_path ? "HW" : "SW";
 }
 
-static ssize_t eth_qos_mgr_dump_hid_table(struct eth_qos_mgr_ctx *ctx, char *buf,
+static ssize_t eth_qos_mgr_dump_section(char *buf, size_t buf_sz, ssize_t len,
+					const char *title, const char *hdr)
+{
+	return len + scnprintf(buf + len, buf_sz - len,
+			       "\n%s:\n%s\n" ETH_QOS_MGR_DUMP_RULE,
+			       title, hdr);
+}
+
+static ssize_t eth_qos_mgr_dump_none(char *buf, size_t buf_sz, ssize_t len, u32 rows)
+{
+	if (!rows)
+		len += scnprintf(buf + len, buf_sz - len, "(none)\n");
+
+	return len;
+}
+
+static ssize_t eth_qos_mgr_dump_summary(struct eth_qos_mgr_ctx *ctx, char *buf,
+					size_t buf_sz, ssize_t len)
+{
+	struct eth_qos_hid_entry *entry;
+	u32 i, count;
+
+	len += scnprintf(buf + len, buf_sz - len,
+			 "Capabilities:\n"
+			 "  %-19s: %u\n  %-19s: %u\n"
+			 "\nResource Usage:\n",
+			 "L3/L4 Filters", ctx->rx.max_l3l4_filters,
+			 "VLAN Filters", ctx->rx.max_vlan_filters);
+
+	for (i = 0; i < ARRAY_SIZE(eth_qos_mgr_usage); i++) {
+		count = 0;
+		list_for_each_entry(entry, &ctx->hid_table, list)
+			count += entry->type == eth_qos_mgr_usage[i].type;
+
+		len += scnprintf(buf + len, buf_sz - len, "  %-19s: %u\n",
+				 eth_qos_mgr_usage[i].label, count);
+	}
+
+	return len;
+}
+
+static ssize_t eth_qos_mgr_dump_pcp_table(struct eth_qos_mgr_ctx *ctx, char *buf,
+					  size_t buf_sz, ssize_t len, const char *title,
+					  enum eth_qos_filter_type type)
+{
+	struct eth_qos_hid_entry *entry;
+	u32 rows = 0;
+
+	len = eth_qos_mgr_dump_section(buf, buf_sz, len, title,
+				       "HID  Queue  Ch  Path  PCP");
+
+	list_for_each_entry(entry, &ctx->hid_table, list) {
+		if (entry->type != type)
+			continue;
+
+		len += scnprintf(buf + len, buf_sz - len, "%-5u%-7u%-4u%-6s%u\n",
+				 entry->hid, entry->queue, entry->ch,
+				 eth_qos_mgr_path_str(entry->hw_path), entry->u.pcp.pcp);
+		rows++;
+	}
+
+	return eth_qos_mgr_dump_none(buf, buf_sz, len, rows);
+}
+
+static ssize_t eth_qos_mgr_dump_l3l4_fields(struct eth_qos_l3l4_entry *l3l4, char *buf,
+					    size_t buf_sz, ssize_t len)
+{
+	const char *proto = l3l4->protocol == IPPROTO_TCP ? "tcp" :
+			    l3l4->protocol == IPPROTO_UDP ? "udp" : NULL;
+	const char *sep = "";
+
+	if (proto) {
+		len += scnprintf(buf + len, buf_sz - len, "%sproto=%s", sep, proto);
+		sep = " ";
+	}
+	if (l3l4->sip) {
+		len += scnprintf(buf + len, buf_sz - len, "%ssip=%pI4h", sep, &l3l4->sip);
+		sep = " ";
+	}
+	if (l3l4->dip) {
+		len += scnprintf(buf + len, buf_sz - len, "%sdip=%pI4h", sep, &l3l4->dip);
+		sep = " ";
+	}
+	if (!eth_qos_mgr_ipv6_addr_any(l3l4->sipv6)) {
+		len += scnprintf(buf + len, buf_sz - len, "%ssipv6=%pI6c", sep, l3l4->sipv6);
+		sep = " ";
+	}
+	if (!eth_qos_mgr_ipv6_addr_any(l3l4->dipv6)) {
+		len += scnprintf(buf + len, buf_sz - len, "%sdipv6=%pI6c", sep, l3l4->dipv6);
+		sep = " ";
+	}
+	if (l3l4->sport) {
+		len += scnprintf(buf + len, buf_sz - len, "%ssport=%u", sep, l3l4->sport);
+		sep = " ";
+	}
+	if (l3l4->dport)
+		len += scnprintf(buf + len, buf_sz - len, "%sdport=%u", sep, l3l4->dport);
+
+	return len;
+}
+
+static ssize_t eth_qos_mgr_dump_dma_table(struct eth_qos_mgr_ctx *ctx, char *buf,
 					  size_t buf_sz, ssize_t len)
 {
 	struct eth_qos_hid_entry *entry;
+	u32 rows = 0;
 
-	len += scnprintf(buf + len, buf_sz - len,
-			 "hid_table:\n"
-			 "hid\ttype\tapp_tc\thw_tc\tqueue\tch\tdetails\n");
+	len = eth_qos_mgr_dump_section(buf, buf_sz, len, "RX DMA Filters",
+				       "HID  Queue  Ch  Path  Idx  Type  Filters");
 
 	list_for_each_entry(entry, &ctx->hid_table, list) {
-		if (len >= buf_sz)
-			break;
+		bool vlan = entry->type == ETH_QOS_FILTER_VLAN;
+		u32 idx = vlan ? entry->u.vlan.idx : entry->u.l3l4.idx;
 
-		len += scnprintf(buf + len, buf_sz - len,
-				 "%u\t%s\t%u\t%u\t%u\t%u\t",
-				 entry->hid,
-				 eth_qos_mgr_filter_type_str(entry->type),
-				 entry->tc, entry->etc, entry->queue, entry->ch);
+		if (!eth_qos_mgr_is_dma_type(entry->type))
+			continue;
 
-		switch (entry->type) {
-		case ETH_QOS_FILTER_PCP:
-		case ETH_QOS_FILTER_SW_TX_PCP:
-			len += scnprintf(buf + len, buf_sz - len, "pcp=%u path=%s\n",
-					 entry->u.pcp.pcp,
-					 entry->hw_path ? "hw" : "sw");
-			break;
-		case ETH_QOS_FILTER_VLAN:
-			len += scnprintf(buf + len, buf_sz - len,
-					 "vlanid=%u idx=%u path=%s\n",
-					 entry->u.vlan.vlanid, entry->u.vlan.idx,
-					 entry->hw_path ? "hw" : "sw");
-			break;
-		case ETH_QOS_FILTER_L3L4:
-			len += scnprintf(buf + len, buf_sz - len, "idx=%u path=%s\n",
-					 entry->u.l3l4.idx,
-					 entry->hw_path ? "hw" : "sw");
-			break;
-		case ETH_QOS_FILTER_CBS:
-			len += scnprintf(buf + len, buf_sz - len,
-					 "hw_path=%u%s\n", entry->u.cbs.hw_path,
-					 entry->u.cbs.no_bw ? " nobw" : "");
-			break;
-		default:
-			len += scnprintf(buf + len, buf_sz - len, "-\n");
-			break;
-		}
+		len += scnprintf(buf + len, buf_sz - len, "%-5u%-7u%-4u%-6s%-5u%-6s",
+				 entry->hid, entry->queue, entry->ch,
+				 eth_qos_mgr_path_str(entry->hw_path), idx, vlan ? "VLAN" : "L3L4");
+		if (vlan)
+			len += scnprintf(buf + len, buf_sz - len, "vid=%u", entry->u.vlan.vlanid);
+		else if (idx < ctx->rx.max_l3l4_filters)
+			len = eth_qos_mgr_dump_l3l4_fields(&ctx->rx.l3l4_table[idx], buf,
+							   buf_sz, len);
+		len += scnprintf(buf + len, buf_sz - len, "\n");
+		rows++;
 	}
-	len += scnprintf(buf + len, buf_sz - len, "\n");
 
-	return min_t(ssize_t, len, buf_sz);
+	return eth_qos_mgr_dump_none(buf, buf_sz, len, rows);
 }
 
-static ssize_t eth_qos_mgr_dump_rx_tables(struct eth_qos_mgr_ctx *ctx, char *buf,
-					  size_t buf_sz, ssize_t len)
+static ssize_t eth_qos_mgr_dump_tc_table(struct eth_qos_mgr_ctx *ctx, char *buf,
+					 size_t buf_sz, ssize_t len)
 {
-	u32 i;
+	struct eth_qos_hid_entry *entry;
+	u32 rows = 0;
 
-	len += scnprintf(buf + len, buf_sz - len,
-			 "rx_pcp_table:\n"
-			 "pcp\tused\tqueue\tch\tpath\n");
-	for (i = 0; i < ARRAY_SIZE(ctx->rx.pcp_table) && len < buf_sz; i++) {
-		struct eth_qos_pcp_entry *entry = &ctx->rx.pcp_table[i];
+	len = eth_qos_mgr_dump_section(buf, buf_sz, len, "Traffic Shaping TCs",
+				       "HID  TC  HWPrio  Queue  Ch  Path  Type  IdleSlope  SendSlope  HiCredit  LoCredit");
 
-		if (!entry->used)
+	list_for_each_entry(entry, &ctx->hid_table, list) {
+		struct eth_qos_cbs_entry *cbs;
+
+		if (entry->type != ETH_QOS_FILTER_CBS || entry->queue >= ctx->max_tx_queues)
 			continue;
 
-		len += scnprintf(buf + len, buf_sz - len,
-				 "%u\t%u\t%u\t%u\t%s\n",
-				 i, entry->used, entry->queue, entry->ch,
-				 entry->hw_path ? "hw" : "sw");
-	}
-	len += scnprintf(buf + len, buf_sz - len, "\n");
-
-	len += scnprintf(buf + len, buf_sz - len,
-			 "rx_vlan_table:\n"
-			 "idx\tused\tvlanid\tqueue\tch\tpath\n");
-	for (i = 0; i < ctx->rx.max_vlan_filters && len < buf_sz; i++) {
-		struct eth_qos_vlan_entry *entry = &ctx->rx.vlan_table[i];
-
-		if (!entry->used)
-			continue;
-
-		len += scnprintf(buf + len, buf_sz - len,
-				 "%u\t%u\t%u\t%u\t%u\t%s\n",
-				 i, entry->used, entry->vlanid, entry->queue,
-				 entry->ch, entry->hw_path ? "hw" : "sw");
-	}
-	len += scnprintf(buf + len, buf_sz - len, "\n");
-
-	len += scnprintf(buf + len, buf_sz - len,
-			 "rx_l3l4_table:\n"
-			 "idx\tused\tqueue\tch\tpath\tsip\tdip\tsport\tdport\tproto\n");
-	for (i = 0; i < ctx->rx.max_l3l4_filters && len < buf_sz; i++) {
-		struct eth_qos_l3l4_entry *entry = &ctx->rx.l3l4_table[i];
-
-		if (!entry->used)
-			continue;
-
-		len += scnprintf(buf + len, buf_sz - len,
-				 "%u\t%u\t%u\t%u\t%s\t%pI4h\t%pI4h\t%u\t%u\t%u\n",
-				 i, entry->used, entry->queue, entry->ch,
-				 entry->hw_path ? "hw" : "sw",
-				 &entry->sip, &entry->dip,
-				 entry->sport, entry->dport, entry->protocol);
-		if (!eth_qos_mgr_ipv6_addr_any(entry->sipv6))
-			len += scnprintf(buf + len, buf_sz - len,
-					 "\tsipv6=%pI6c\n", entry->sipv6);
-		if (!eth_qos_mgr_ipv6_addr_any(entry->dipv6))
-			len += scnprintf(buf + len, buf_sz - len,
-					 "\tdipv6=%pI6c\n", entry->dipv6);
-	}
-	len += scnprintf(buf + len, buf_sz - len, "\n");
-
-	struct eth_qos_q_ch_entry *entry;
-
-	len += scnprintf(buf + len, buf_sz - len,
-				"rx_q_ch_status_table:\n"
-				"status\tpath\tqueue\tchannel\n");
-	list_for_each_entry(entry, &ctx->rx.q_ch_status_list, list) {
-		if (len >= buf_sz)
-			break;
-		len += scnprintf(buf + len, buf_sz - len,
-					"%s\t%s\t%u\t%u\n",
-					eth_qos_mgr_q_ch_status_str(entry->status),
-					entry->hw_path ? "hw" : "sw",
-					entry->queue, entry->channel);
-	}
-	len += scnprintf(buf + len, buf_sz - len, "\n");
-
-	return min_t(ssize_t, len, buf_sz);
-}
-
-static ssize_t eth_qos_mgr_dump_tx_tables(struct eth_qos_mgr_ctx *ctx, char *buf,
-					  size_t buf_sz, ssize_t len)
-{
-	u32 i;
-
-	len += scnprintf(buf + len, buf_sz - len,
-			 "tx_pcp_table:\n"
-			 "pcp\tused\tqueue\tch\n");
-	for (i = 0; i < ARRAY_SIZE(ctx->tx.pcp_table) && len < buf_sz; i++) {
-		struct eth_qos_tx_pcp_entry *entry = &ctx->tx.pcp_table[i];
-
-		if (!entry->used)
-			continue;
-
-		len += scnprintf(buf + len, buf_sz - len,
-				 "%u\t%u\t%u\t%u\n",
-				 i, entry->used, entry->queue, entry->ch);
-	}
-	len += scnprintf(buf + len, buf_sz - len, "\n");
-
-	len += scnprintf(buf + len, buf_sz - len,
-			 "tx_cbs_table:\n"
-			 "%-8s%-8s%-8s%-8s%-8s%-8s%-12s%-12s%-12s%-12s\n",
-			 "queue", "used", "hw", "app_tc", "hw_tc", "ch",
-			 "idleslope", "sendslope", "hicredit", "locredit");
-	for (i = 0; i < ctx->max_tx_queues && len < buf_sz; i++) {
-		struct eth_qos_cbs_entry *entry = &ctx->tx.cbs_table[i];
-
-		if (!entry->used)
-			continue;
-
-		/*
-		 * A no-BW TC has no shaper: print "-" for the four CBS columns
-		 * rather than zeros, which would read as a real (starving)
-		 * shaper configuration.
-		 */
-		if (entry->no_bw) {
-			len += scnprintf(buf + len, buf_sz - len,
-					 "%-8u%-8u%-8u%-8u%-8u%-8u%-12s%-12s%-12s%-12s\n",
-					 i, entry->used, entry->hw_path, entry->tc,
-					 entry->etc, entry->ch,
-					 "-", "-", "-", "-");
-			continue;
-		}
-
-		len += scnprintf(buf + len, buf_sz - len,
-				 "%-8u%-8u%-8u%-8u%-8u%-8u%-12d%-12d%-12d%-12d\n",
-				 i, entry->used, entry->hw_path, entry->tc, entry->etc,
-				 entry->ch, entry->idleslope, entry->sendslope,
-				 entry->hicredit, entry->locredit);
-	}
-	len += scnprintf(buf + len, buf_sz - len, "\n");
-
-	struct eth_qos_q_ch_entry *entry;
-
-	len += scnprintf(buf + len, buf_sz - len,
-				"tx_q_ch_status_table:\n"
-				"status\tpath\tqueue\tchannel\n");
-	list_for_each_entry(entry, &ctx->tx.q_ch_status_list, list) {
-		if (len >= buf_sz)
-			break;
-		len += scnprintf(buf + len, buf_sz - len,
-					"%s\t%s\t%u\t%u\n",
-					eth_qos_mgr_q_ch_status_str(entry->status),
-					entry->hw_path ? "hw" : "sw",
-					entry->queue, entry->channel);
+		cbs = &ctx->tx.cbs_table[entry->queue];
+		len += scnprintf(buf + len, buf_sz - len, "%-5u%-4u%-8u%-7u%-4u%-6s",
+				 entry->hid, entry->tc, entry->etc, entry->queue, entry->ch,
+				 eth_qos_mgr_path_str(entry->hw_path));
+		if (cbs->no_bw)
+			len += scnprintf(buf + len, buf_sz - len, "%-6s%-11s%-11s%-10s%s\n",
+					 "NoBW", "-", "-", "-", "-");
+		else
+			len += scnprintf(buf + len, buf_sz - len, "%-6s%-11d%-11d%-10d%d\n",
+					 "CBS", cbs->idleslope, cbs->sendslope,
+					 cbs->hicredit, cbs->locredit);
+		rows++;
 	}
 
-	return min_t(ssize_t, len, buf_sz);
+	return eth_qos_mgr_dump_none(buf, buf_sz, len, rows);
 }
 
 /* Public QoS programming APIs. */
@@ -2065,15 +2031,13 @@ ssize_t eth_qos_mgr_dump(struct net_device *ndev, char *buf, size_t buf_sz)
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
 
-	len += scnprintf(buf + len, buf_sz - len,
-			 "eth_qos_mgr: dev=%s max_rx_queues=%u max_tx_queues=%u max_l3l4_filters=%u max_vlan_filters=%u\n",
-			 ndev->name, ctx->max_rx_queues, ctx->max_tx_queues,
-			 ctx->rx.max_l3l4_filters, ctx->rx.max_vlan_filters);
-
-	len = eth_qos_mgr_dump_hid_table(ctx, buf, buf_sz, len);
-	len = eth_qos_mgr_dump_rx_tables(ctx, buf, buf_sz, len);
-	len = eth_qos_mgr_dump_tx_tables(ctx, buf, buf_sz, len);
-	len += scnprintf(buf + len, buf_sz - len, "\n");
+	len = eth_qos_mgr_dump_summary(ctx, buf, buf_sz, len);
+	len = eth_qos_mgr_dump_tc_table(ctx, buf, buf_sz, len);
+	len = eth_qos_mgr_dump_pcp_table(ctx, buf, buf_sz, len, "TX PCP Filters",
+					 ETH_QOS_FILTER_SW_TX_PCP);
+	len = eth_qos_mgr_dump_dma_table(ctx, buf, buf_sz, len);
+	len = eth_qos_mgr_dump_pcp_table(ctx, buf, buf_sz, len, "RX PCP Filters",
+					 ETH_QOS_FILTER_PCP);
 
 	mutex_unlock(&ctx->lock);
 
