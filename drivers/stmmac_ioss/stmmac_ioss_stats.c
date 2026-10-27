@@ -46,17 +46,22 @@ int stmmac_ioss_stats_init(struct ioss_device *idev)
 
 	stmmac_dev->stats_data = kcalloc(stmmac_dev->stats_count, sizeof(u64), GFP_KERNEL);
 	if (!stmmac_dev->stats_data)
-		return -ENOMEM;
+		goto err;
 
 	stmmac_dev->stats_strings = kcalloc(stmmac_dev->stats_count, ETH_GSTRING_LEN, GFP_KERNEL);
-	if (!stmmac_dev->stats_strings) {
-		kfree(stmmac_dev->stats_data);
-		return -ENOMEM;
-	}
+	if (!stmmac_dev->stats_strings)
+		goto err_free_data;
 
 	ops->get_strings(idev->net_dev, ETH_SS_STATS, stmmac_dev->stats_strings);
 
 	return 0;
+
+err_free_data:
+	kfree(stmmac_dev->stats_data);
+	stmmac_dev->stats_data = NULL;
+err:
+	stmmac_dev->stats_count = 0;
+	return -ENOMEM;
 }
 
 void stmmac_ioss_stats_deinit(struct ioss_device *idev)
@@ -68,6 +73,9 @@ void stmmac_ioss_stats_deinit(struct ioss_device *idev)
 
 	kfree(stmmac_dev->stats_strings);
 	kfree(stmmac_dev->stats_data);
+	stmmac_dev->stats_strings = NULL;
+	stmmac_dev->stats_data = NULL;
+	stmmac_dev->stats_count = 0;
 }
 
 static u64 get_stats_data(const char *name, u64 data[], const u8 *strings_data, int scount)
@@ -103,9 +111,9 @@ static void update_ethtool_stats(struct ioss_device *idev)
 
 	stats_count = ops->get_sset_count(idev->net_dev, ETH_SS_STATS);
 	if (stats_count != stmmac_dev->stats_count) {
-		ioss_dev_err(idev, "Stats count mismatch: expected %d, got %d",
-			     stmmac_dev->stats_count, stats_count);
-		return;
+		stmmac_ioss_stats_deinit(idev);
+		if (stmmac_ioss_stats_init(idev) || !stmmac_dev->stats_count)
+			return;
 	}
 
 	ops->get_ethtool_stats(idev->net_dev, NULL, stmmac_dev->stats_data);
