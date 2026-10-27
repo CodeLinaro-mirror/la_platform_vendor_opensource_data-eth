@@ -454,8 +454,16 @@ static int ioss_net_free_channels(struct ioss_interface *iface)
 
 	ioss_dev_dbg(idev, "Releasing all channels for %s", idev->net_dev->name);
 
-	ioss_for_each_valid_channel(ch, iface)
+	ioss_for_each_valid_channel(ch, iface) {
 		rc |= __ioss_net_free_channel(ch);
+
+		if (ch->direction == IOSS_CH_DIR_TX &&
+		    atomic_read(&ch->ipa_tx_outstanding_pkts) > 0)
+			ioss_dev_log(idev,
+				     "Freeing TX channel with outstanding IPA TX packets: "
+				     "ch=%d outstanding=%d", ch->channel_num,
+				     atomic_read(&ch->ipa_tx_outstanding_pkts));
+	}
 
 	return rc;
 }
