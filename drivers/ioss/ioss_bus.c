@@ -12,6 +12,7 @@
 
 #define MAX_IOSS_DEVICES 10
 #define MAX_IOSS_DRIVERS 10
+#define IOSS_RADIO_GID 1001
 
 struct ioss_device *ioss_devices[MAX_IOSS_DEVICES];
 struct ioss_driver *ioss_drivers[MAX_IOSS_DRIVERS];
@@ -195,7 +196,7 @@ static ssize_t store_disable_ioss_auto_resume(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR(suspend_ipa_offload, S_IWUSR | S_IRUGO,
+static DEVICE_ATTR(suspend_ipa_offload, S_IWUSR | S_IWGRP | S_IRUGO,
 		show_suspend_ipa_offload, store_suspend_ipa_offload);
 
 static DEVICE_ATTR(disable_ioss_auto_resume, S_IWUSR | S_IRUGO,
@@ -314,6 +315,15 @@ static int ioss_bus_probe(struct device *dev)
 				&dev_attr_suspend_ipa_offload.attr);
 	if (rc) {
 		ioss_dev_err(idev, "unable to create suspend_ipa_offload node");
+		goto err_create_sysfs;
+	}
+
+	rc = sysfs_file_change_owner(&idev->net_dev->dev.kobj,
+				     "suspend_ipa_offload", GLOBAL_ROOT_UID,
+				     KGIDT_INIT(IOSS_RADIO_GID));
+	if (rc) {
+		ioss_dev_err(idev,
+			     "unable to change owner of suspend_ipa_offload node");
 		goto err_create_sysfs;
 	}
 
