@@ -7,6 +7,7 @@
 #include <linux/inet.h>
 #include <linux/kernel.h>
 #include <linux/list.h>
+#include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
 #include <linux/slab.h>
@@ -149,6 +150,7 @@ struct eth_qos_mgr_ctx {
 		struct list_head q_ch_status_list;
 	} tx;
 	struct list_head hid_table;
+	bool module_ref;	/* holds a THIS_MODULE ref while hid_table is non-empty */
 };
 
 static LIST_HEAD(eth_qos_mgr_list);
@@ -300,6 +302,7 @@ static void eth_qos_mgr_free_ctx(struct eth_qos_mgr_ctx *ctx)
 {
 	struct eth_qos_hid_entry *entry, *tmp;
 	struct eth_qos_q_ch_entry *ch_entry, *ch_tmp;
+	bool module_ref;
 
 	if (!ctx)
 		return;
@@ -318,7 +321,11 @@ static void eth_qos_mgr_free_ctx(struct eth_qos_mgr_ctx *ctx)
 	kfree(ctx->tx.cbs_table);
 	kfree(ctx->rx.l3l4_table);
 	kfree(ctx->rx.vlan_table);
+	module_ref = ctx->module_ref;
 	kfree(ctx);
+
+	if (module_ref)
+		module_put(THIS_MODULE);
 }
 
 static struct eth_qos_mgr_ctx *eth_qos_mgr_get_existing_ctx_locked(struct net_device *ndev)
@@ -441,6 +448,15 @@ static struct eth_qos_mgr_ctx *eth_qos_mgr_detach_ctx(struct net_device *ndev)
 	return ctx;
 }
 
+/* Drop the module ref once hid_table is empty; call after every removal. */
+static void eth_qos_mgr_put_module_ref(struct eth_qos_mgr_ctx *ctx)
+{
+	if (ctx->module_ref && list_empty(&ctx->hid_table)) {
+		module_put(THIS_MODULE);
+		ctx->module_ref = false;
+	}
+}
+
 static struct eth_qos_hid_entry *eth_qos_mgr_alloc_hid(struct eth_qos_mgr_ctx *ctx, u32 hid,
 						       enum eth_qos_filter_type type)
 {
@@ -452,6 +468,15 @@ static struct eth_qos_hid_entry *eth_qos_mgr_alloc_hid(struct eth_qos_mgr_ctx *c
 	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
 	if (!entry)
 		return ERR_PTR(-ENOMEM);
+
+	/* Pin eth_qos while any TC/filter is configured on this interface */
+	if (!ctx->module_ref) {
+		if (!try_module_get(THIS_MODULE)) {
+			kfree(entry);
+			return ERR_PTR(-ENODEV);
+		}
+		ctx->module_ref = true;
+	}
 
 	entry->hid = hid;
 	entry->type = type;
@@ -754,6 +779,7 @@ static void eth_qos_mgr_clear_rx_ctx(struct eth_qos_mgr_ctx *ctx)
 		list_del(&entry->list);
 		kfree(entry);
 	}
+	eth_qos_mgr_put_module_ref(ctx);
 
 	ctx->rx.ra_users = 0;
 }
@@ -869,6 +895,7 @@ static void eth_qos_mgr_clear_tx_ctx(struct eth_qos_mgr_ctx *ctx)
 		list_del(&entry->list);
 		kfree(entry);
 	}
+	eth_qos_mgr_put_module_ref(ctx);
 }
 
 static int eth_qos_mgr_clear_tx_hw(struct eth_qos_mgr_ctx *ctx)
@@ -1198,6 +1225,7 @@ err_disable_ra:
 err_free_entry:
 	list_del(&entry->list);
 	kfree(entry);
+	eth_qos_mgr_put_module_ref(ctx);
 out_unlock:
 	mutex_unlock(&ctx->lock);
 	return ret;
@@ -1346,6 +1374,7 @@ err_disable_filters:
 err_free_entry:
 	list_del(&entry->list);
 	kfree(entry);
+	eth_qos_mgr_put_module_ref(ctx);
 out_unlock:
 	mutex_unlock(&ctx->lock);
 	return ret;
@@ -1433,6 +1462,7 @@ err_disable_ra:
 err_free_entry:
 	list_del(&entry->list);
 	kfree(entry);
+	eth_qos_mgr_put_module_ref(ctx);
 out_unlock:
 	mutex_unlock(&ctx->lock);
 	return ret;
@@ -1484,6 +1514,7 @@ int eth_qos_mgr_add_tx_pcp(struct net_device *ndev, u32 hid, u8 pcp, u32 queue, 
 err_free_entry:
 	list_del(&entry->list);
 	kfree(entry);
+	eth_qos_mgr_put_module_ref(ctx);
 out_unlock:
 	mutex_unlock(&ctx->lock);
 	return ret;
@@ -1631,6 +1662,7 @@ err_unprogram:
 err_free_entry:
 	list_del(&entry->list);
 	kfree(entry);
+	eth_qos_mgr_put_module_ref(ctx);
 out_unlock:
 	mutex_unlock(&ctx->lock);
 	return ret;
@@ -1786,6 +1818,7 @@ int eth_qos_mgr_del(struct net_device *ndev, u32 hid)
 			entry->queue, ch);
 
 	kfree(entry);
+	eth_qos_mgr_put_module_ref(ctx);
 
 
 out_unlock:
