@@ -241,6 +241,8 @@ static void ioss_net_event_up(struct ioss_interface *iface,
 
 	ioss_dev_log(idev, "UP event for %s", net_dev->name);
 
+	memset(&net_dev->stats, 0, sizeof(net_dev->stats));
+
 	if (wol->wolopts && !idev->wol_activated) {
 		if (!ops->set_wol || ops->set_wol(net_dev, wol))
 			ioss_dev_err(idev, "Failed to set Wake-on-LAN");
