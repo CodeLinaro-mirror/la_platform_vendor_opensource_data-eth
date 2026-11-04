@@ -44,10 +44,12 @@ case "$1" in
 	insmod /lib/modules/ethernet/qca81xx-phy.ko
 	insmod /lib/modules/ethernet/stmmac_ioss.ko
 	insmod /lib/modules/ethernet/eth_qos.ko
+	insmod /lib/modules/ethernet/eth_health.ko interfaces=eth0,eth1,eth2
 	echo "done loading Data-ETH modules"
 	;;
   stop)
 	echo -n "Unloading Data-ETH  modules "
+	rmmod eth_health
 	rmmod eth_qos
 	rmmod stmmac_ioss
 	rmmod qca81xx-phy
