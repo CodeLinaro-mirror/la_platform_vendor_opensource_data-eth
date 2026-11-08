@@ -784,10 +784,16 @@ static void eth_qos_mgr_clear_rx_ctx(struct eth_qos_mgr_ctx *ctx)
 	ctx->rx.ra_users = 0;
 }
 
+/*
+ * Best-effort: a failing HW step is recorded in fail_ret and the remaining
+ * entries are still cleared, and the RX SW context is always reset so no
+ * stale filter/hid/channel state survives a partial HW failure.
+ */
 static int eth_qos_mgr_clear_rx_hw(struct eth_qos_mgr_ctx *ctx)
 {
 	u32 i;
 	int ret;
+	int fail_ret = 0;
 
 	for (i = 0; i < ctx->rx.max_vlan_filters; i++) {
 		if (!ctx->rx.vlan_table[i].used)
@@ -797,7 +803,8 @@ static int eth_qos_mgr_clear_rx_hw(struct eth_qos_mgr_ctx *ctx)
 		if (ret) {
 			eth_qos_log_err(&ctx->ndev->dev, "failed to delete VLAN filter for VLAN ID %u: ret=%d",
 					ctx->rx.vlan_table[i].vlanid, ret);
-			return ret;
+			fail_ret = ret;
+			continue;
 		}
 		eth_qos_mgr_revert_default_rx_mapping(ctx->ndev, ctx->rx.vlan_table[i].queue);
 		eth_qos_log_cfg(&ctx->ndev->dev, "eth_qos_mgr: cleared VLAN filter idx=%u vlanid=%u queue=%u",
@@ -812,14 +819,16 @@ static int eth_qos_mgr_clear_rx_hw(struct eth_qos_mgr_ctx *ctx)
 							    0, NULL, 0, 0);
 		if (ret) {
 			eth_qos_log_err(&ctx->ndev->dev, "failed to config L3 filter for index %u: ret=%d", i, ret);
-			return ret;
+			fail_ret = ret;
+			continue;
 		}
 
 		ret = stmmac_api_config_l4_filter_with_route(ctx->ndev, i, false,
 							     false, false, false, false, 0, 0, 0);
 		if (ret) {
 			eth_qos_log_err(&ctx->ndev->dev, "failed to config L4 filter for index %u: ret=%d", i, ret);
-			return ret;
+			fail_ret = ret;
+			continue;
 		}
 
 		eth_qos_mgr_revert_default_rx_mapping(ctx->ndev, ctx->rx.l3l4_table[i].queue);
@@ -834,7 +843,8 @@ static int eth_qos_mgr_clear_rx_hw(struct eth_qos_mgr_ctx *ctx)
 					    ctx->rx.pcp_table[i].queue, true);
 		if (ret) {
 			eth_qos_log_err(&ctx->ndev->dev, "failed to config PCP for index %u: ret=%d", i, ret);
-			return ret;
+			fail_ret = ret;
+			continue;
 		}
 
 		ret = stmmac_api_tx_pfc_configure(ctx->ndev, 0, 0, false,
@@ -843,7 +853,8 @@ static int eth_qos_mgr_clear_rx_hw(struct eth_qos_mgr_ctx *ctx)
 			eth_qos_log_err(&ctx->ndev->dev,
 					"failed to clear PFC TX flow control for PCP index %u: ret=%d",
 					i, ret);
-			return ret;
+			fail_ret = ret;
+			continue;
 		}
 
 		eth_qos_mgr_revert_default_rx_mapping(ctx->ndev, ctx->rx.pcp_table[i].queue);
@@ -855,21 +866,23 @@ static int eth_qos_mgr_clear_rx_hw(struct eth_qos_mgr_ctx *ctx)
 	ret = stmmac_api_rx_pfc_configure(ctx->ndev, false);
 	if (ret) {
 		eth_qos_log_err(&ctx->ndev->dev, "failed to disable PFC: ret=%d", ret);
-		return ret;
+		fail_ret = ret;
+	} else {
+		eth_qos_log_cfg(&ctx->ndev->dev, "eth_qos_mgr: disabled PFC");
 	}
-	eth_qos_log_cfg(&ctx->ndev->dev, "eth_qos_mgr: disabled PFC");
 
 	ctx->rx.ra_users = 0;
 	ret = stmmac_api_set_ra_mode(ctx->ndev, false);
 	if (ret) {
 		eth_qos_log_err(&ctx->ndev->dev, "failed to set RA mode: ret=%d", ret);
-		return ret;
+		fail_ret = ret;
+	} else {
+		eth_qos_log_cfg(&ctx->ndev->dev, "eth_qos_mgr: disabled RA mode");
 	}
-	eth_qos_log_cfg(&ctx->ndev->dev, "eth_qos_mgr: disabled RA mode");
 
 	eth_qos_mgr_clear_rx_ctx(ctx);
 
-	return 0;
+	return fail_ret;
 }
 
 static void eth_qos_mgr_clear_tx_ctx(struct eth_qos_mgr_ctx *ctx)
