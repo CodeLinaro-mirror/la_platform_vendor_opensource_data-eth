@@ -100,8 +100,9 @@ void ioss_net_xps_reset(struct ioss_interface *iface)
 
 	txq_mask = ioss_net_get_txqs_from_prio(ndev, TC_PRIO_BESTEFFORT);
 
+	/* Map each TXQ to one CPU, wrapping when there are more TXQs than CPUs. */
 	for_each_set_bit(q, &txq_mask, BITS_PER_LONG)
-		ioss_net_xps_set_cpu_mask(iface, cpu_possible_mask, q);
+		ioss_net_xps_set_cpu_mask(iface, cpumask_of(q % nr_cpu_ids), q);
 
 	ioss_dev_log(idev, "XPS: default configured for TC TXQs 0x%lx", txq_mask);
 }
