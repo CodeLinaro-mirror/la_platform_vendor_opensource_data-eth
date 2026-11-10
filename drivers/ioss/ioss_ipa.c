@@ -76,8 +76,15 @@ static void ioss_ipa_rx_callback(void *priv, enum ipa_dp_evt_type evt, unsigned 
 	struct ioss_device *idev = ioss_ch_dev(ch);
 	struct ioss_driver *idrv = to_ioss_driver(idev->dev.driver);
 
-	if (evt != IPA_RECEIVE)
+	if (evt != IPA_RECEIVE) {
+		ioss_dev_err(idev, "IPA RX unknown event %d", evt);
 		return;
+	}
+
+	if (!READ_ONCE(ch->allocated)) {
+		ioss_dev_err(idev, "IPA RX callback for unallocated channel");
+		return;
+	}
 
 	ch->stats.rx_ipa_cb++;
 
@@ -106,6 +113,24 @@ static void ioss_ipa_rx_callback(void *priv, enum ipa_dp_evt_type evt, unsigned 
 }
 
 #if IPA_ETH_API_VER >= 8
+static void ioss_ipa_reset_tx_flow_state_ch(struct ioss_channel *ch)
+{
+	atomic_set(&ch->ipa_tx_outstanding_pkts, 0);
+	atomic_set(&ch->ipa_tx_wm_fc_active, 0);
+	atomic_set(&ch->ipa_tx_nospace_sync, 0);
+	ch->stats.tx_ipa_is_ready = 1;
+}
+
+static void ioss_ipa_reset_tx_flow_state_iface(struct ioss_interface *iface)
+{
+	struct ioss_channel *ch;
+
+	ioss_for_each_valid_channel(ch, iface) {
+		if (ch->direction == IOSS_CH_DIR_TX)
+			ioss_ipa_reset_tx_flow_state_ch(ch);
+	}
+}
+
 static void ioss_ipa_tx_callback(void *priv, enum ipa_dp_evt_type evt, unsigned long data)
 {
 	struct ioss_channel *ch = priv;
@@ -116,8 +141,16 @@ static void ioss_ipa_tx_callback(void *priv, enum ipa_dp_evt_type evt, unsigned 
 	struct net_device *ndev;
 	struct netdev_queue *txq;
 
-	if (evt != IPA_WRITE_DONE)
+	if (evt != IPA_WRITE_DONE) {
+		ioss_dev_err(ioss_ch_dev(ch), "IPA TX unknown event %d", evt);
 		return;
+	}
+
+	if (!READ_ONCE(ch->allocated)) {
+		ioss_dev_err(ioss_ch_dev(ch),
+			     "IPA TX callback for unallocated channel");
+		return;
+	}
 
 	ch->stats.tx_ipa_cb++;
 
@@ -651,6 +684,8 @@ void ioss_ipa_emb_tx_enable(struct ioss_interface *iface)
 		return;
 	}
 
+	ioss_ipa_reset_tx_flow_state_iface(iface);
+
 	state_save->hw_features     = ndev->hw_features;
 	state_save->features        = ndev->features;
 	state_save->wanted_features = ndev->wanted_features;
@@ -684,17 +719,11 @@ void ioss_ipa_emb_tx_disable(struct ioss_interface *iface)
 	struct ioss_ipa_tx_state *saved_state = &iface->ipa_tx_state_saved;
 	struct net_device *ndev = ioss_iface_to_netdev(iface);
 	struct ioss_device *idev = ioss_iface_dev(iface);
-	struct ioss_channel *ch;
 
 	if (iface->ipa_tx_disabled || disable_ipa_tx)
 		return;
 
 	ioss_net_xps_reset(iface);
-
-	ioss_for_each_valid_channel(ch, iface) {
-		if (ch->direction == IOSS_CH_DIR_TX)
-			atomic_set(&ch->ipa_tx_outstanding_pkts, 0);
-	}
 
 	ndev->hw_features     = (saved_state->hw_features & ~IOSS_IPA_RETAIN_FLAGS) |
 				(ndev->hw_features & IOSS_IPA_RETAIN_FLAGS);
