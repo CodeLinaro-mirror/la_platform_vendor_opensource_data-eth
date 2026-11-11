@@ -749,6 +749,9 @@ void ioss_bus_free_idev(struct ioss_device *idev)
 
 	kfree_sensitive(iface->ioss_priv);
 
+	if (iface->dev.kobj.state_initialized)
+		put_device(&iface->dev);
+
 	for (i = 0; i < ARRAY_SIZE(ioss_devices); i++) {
 		if (ioss_devices[i] == idev) {
 			ioss_devices[i] = NULL;
@@ -780,6 +783,9 @@ int ioss_bus_register_iface(struct ioss_interface *iface,
 {
 	struct ioss_device *idev = ioss_iface_dev(iface);
 
+	if (!iface->dev.kobj.state_initialized)
+		device_initialize(&iface->dev);
+
 	dev_hold(net_dev);
 
 	iface->dev.parent = &net_dev->dev;
@@ -789,14 +795,14 @@ int ioss_bus_register_iface(struct ioss_interface *iface,
 	dev_set_name(&iface->dev, "%s-%s",
 			dev_name(&idev->dev), net_dev->name);
 
-	return device_register(&iface->dev);
+	return device_add(&iface->dev);
 }
 
 void ioss_bus_unregister_iface(struct ioss_interface *iface)
 {
 	struct net_device *net_dev = ioss_iface_to_netdev(iface);
 
-	device_unregister(&iface->dev);
+	device_del(&iface->dev);
 	iface->dev.parent = NULL;
 	dev_put(net_dev);
 }
