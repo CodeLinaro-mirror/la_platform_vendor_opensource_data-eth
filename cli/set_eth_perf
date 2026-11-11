@@ -67,6 +67,13 @@ disable_pcf() {
 	ethtool --set-priv-flags "$iface" forward-pause-frames off
 }
 
+# Disable energy-efficient Ethernet to keep the link in its active power state.
+disable_eee() {
+	local interface="$1"
+
+	ethtool --set-eee "$interface" eee off
+}
+
 # Configure RSS indirection evenly across RX queues 0-3
 set_rss() {
 	local interface="$1"
@@ -91,6 +98,7 @@ if [ /sys/class/net/"$1"/device/driver -ef /sys/bus/platform/drivers/qcom-ethqos
 	if [ "$1" = "eth0" ] || [ "$1" = "eth1" ] || [ "$1" = "eth2" ]; then
 		set_mqprio "$1"
 		disable_pcf "$1"
+		disable_eee "$1"
 		set_mac_irq_affinity "$1"
 		set_rps_cpus "$1"
 		set_napi_threaded "$1"
