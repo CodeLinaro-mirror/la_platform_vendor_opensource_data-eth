@@ -347,9 +347,6 @@ static int eth_netdev_event(struct notifier_block *nb, unsigned long event, void
 	case NETDEV_REGISTER:
 		eth_qos_bus_attach_ndev(ndev);
 		break;
-	case NETDEV_DOWN:
-		eth_qos_mgr_clear_rx_sw(ndev);
-		break;
 	case NETDEV_UNREGISTER:
 		eth_qos_bus_detach_ndev(ndev);
 		break;

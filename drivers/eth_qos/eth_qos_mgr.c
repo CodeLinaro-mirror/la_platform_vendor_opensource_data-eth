@@ -1826,21 +1826,6 @@ out_unlock:
 	return ret;
 }
 
-int eth_qos_mgr_clear_rx_sw(struct net_device *ndev)
-{
-	struct eth_qos_mgr_ctx *ctx;
-
-	ctx = eth_qos_mgr_get_existing_ctx_locked(ndev);
-	if (!ctx)
-		return 0;
-
-	eth_qos_mgr_clear_rx_ctx(ctx);
-	eth_qos_log_cfg(&ndev->dev, "eth_qos_mgr: cleared RX software state for %s", ndev->name);
-	mutex_unlock(&ctx->lock);
-
-	return 0;
-}
-
 int eth_qos_mgr_clear_all(struct net_device *ndev)
 {
 	struct eth_qos_mgr_ctx *ctx;
