@@ -12,6 +12,10 @@ ifeq ($(BOARD),echo)
 obj-m += qca-nss-phy/linux_std/qca81xx/
 endif
 
+ifeq ($(BOARD),sdx85)
+obj-m += qca-nss-phy/linux_std/qca81xx/
+endif
+
 # Debug driver
 obj-m += ethdbg/
 
