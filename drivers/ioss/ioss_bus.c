@@ -590,8 +590,13 @@ struct device_type ioss_idev_type = {
 };
 EXPORT_SYMBOL_GPL(ioss_idev_type);
 
+static void ioss_iface_release(struct device *dev)
+{
+}
+
 struct device_type ioss_iface_type = {
 	.name = "ioss_interface",
+	.release = ioss_iface_release,
 };
 EXPORT_SYMBOL_GPL(ioss_iface_type);
 
