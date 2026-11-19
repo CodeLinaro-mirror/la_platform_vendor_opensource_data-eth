@@ -663,8 +663,25 @@ static int stmmac_ioss_update_skb(struct ioss_channel *ch, struct sk_buff *skb)
 
 static void stmmac_ipa_offload_status(struct ioss_interface *iface)
 {
-	struct net_device *ndev = ioss_iface_to_netdev(iface);
-	struct stmmac_priv *priv = netdev_priv(ndev);
+	struct net_device *ndev;
+	struct stmmac_priv *priv;
+
+	if (!iface) {
+		ioss_dev_err(NULL, "%s: iface is NULL\n", __func__);
+		return;
+	}
+
+	ndev = ioss_iface_to_netdev(iface);
+	if (!ndev) {
+		ioss_dev_err(NULL, "%s: ndev is NULL\n", __func__);
+		return;
+	}
+
+	priv = netdev_priv(ndev);
+	if (!priv) {
+		ioss_dev_err(NULL, "%s: priv is NULL\n", __func__);
+		return;
+	}
 
 	if (iface->state == IOSS_IF_ST_ONLINE)
 		priv->is_ipa_offload_suspended = false;
