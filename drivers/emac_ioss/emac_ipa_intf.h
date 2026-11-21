@@ -38,6 +38,14 @@
 #define EMAC_HW_v3_1_0 0x30010000
 #define EMAC_HW_v4_0_0 0x40000000
 
+#define IPA_BE_TX_QUEUE		0
+#define SW_BE_TX_QUEUE		1
+
+#define BE_CBS_EMAC_TC0		0
+#define BE_CBS_EMAC_TC1		1
+
+#define BE_CBS_TC15_PRIO	15
+
 /* Supporting MACROs for SCM API's */
 #define EMAC_SELECT_ALLCH		0xFFFF
 #define EMAC_CHANNEL_INTR_EN	(0x1 << 31)
@@ -64,6 +72,12 @@
 #define TSN_CHANNEL_RX_DEFAULT	IPA_MUL_CHANNEL_BE0
 #define TSN_CHANNEL_TX_DEFAULT	IPA_MUL_CHANNEL_BE0
 #define TSN_CHANNEL_TX_LL	IPA_MUL_CHANNEL_BE3
+
+#define PPPOE_QUEUE_RX_TX_BE_TAGGED	IPA_MUL_QUEUE_BE0
+#define PPPOE_QUEUE_RX_TX_BE	IPA_MUL_QUEUE_BE0
+
+#define PPPOE_CHANNEL_RX_TX_BE_TAGGED	IPA_MUL_CHANNEL_BE2
+#define PPPOE_CHANNEL_RX_TX_BE	IPA_MUL_CHANNEL_BE0
 
 /* QOS Config */
 #define QOS_RX_PCP0_QUEUE	0
@@ -140,6 +154,7 @@ struct channel_info {
 	dma_addr_t dma_map_dbaddr;	/* dma mapped address for ntn3 fw to access the db*/
 
 	bool ezmesh_enabled;		/* stores ezmesh enabled infomration */
+	bool pppoe_enabled;		/* stores pppoe enabled infomration */
 	bool tsn_enabled;		/* flag to know if tsn feature is enabled or not*/
 	bool qos_enabled;		/* flag to check if qos is enabled*/
 	bool pppoe_qos_enabled;		/* flag to check if PPPOE QOS is enabled*/
@@ -213,7 +228,7 @@ struct filter_map_info {
 
 struct tx_route_info {
 	u8 channel;
-	u16 acc_bw;
+	u32 acc_bw; /* Kbps */
 	u8 mode_to_use;
 	unsigned int idle_slope;
 	unsigned int send_slope;
@@ -231,7 +246,7 @@ struct qos_struct {
 	enum action tx_channel_info[MTL_MAX_TX_QUEUES];
 	u8 backup_pcp_map[MTL_MAX_RX_QUEUES];
 	u16 backup_rx_fifo_size[MTL_MAX_RX_QUEUES];
-	u16 bw_allocated[MTL_MAX_TX_QUEUES];
+	u32 bw_allocated[MTL_MAX_TX_QUEUES]; /* Kbps */
 	u8 queue_to_pcp_map[MTL_MAX_RX_QUEUES];
 	u8 queue_to_ch_map[MTL_MAX_RX_QUEUES];
 	u8 tc_to_queue_map[8];
@@ -554,6 +569,13 @@ void stmmac_backup_pcp(struct stmmac_priv *priv, struct qos_struct *qos_table_in
  * param[in] txmode is DCB/AVB
  */
 void stmmac_configure_tx_queue(struct stmmac_priv *priv, u8 queue, u8 txmode);
+
+/* stmmac_update_q2tcmap - map an MTL Tx queue to a hardware traffic class
+ * @priv: stmmac private data
+ * @queue: MTL Tx queue index
+ * @hw_tc: hardware traffic class
+ */
+void stmmac_update_q2tcmap(struct stmmac_priv *priv, u32 queue, u32 hw_tc);
 
 /* stmmac qos tx routing strategy
  * param[in] ndev : stmmac netdev data structure
