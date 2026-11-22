@@ -51,6 +51,7 @@ def define_qps615():
             copts = [
                 "-DSYSTEM_IS_64",
                 "-DTC956X",
+                "-DTC956X_ETH1",
                 "-DCONFIG_TC956X_PLATFORM_SUPPORT",
                 "-DFIRMWARE_NAME=\"qps615_fw.bin\"",
                 "-DTC956X_SRIOV_PF",

@@ -156,6 +156,15 @@ int tc956x_platform_probe(struct tc956xmac_priv *priv,
 	int ret = 0;
 	struct tc956x_qcom_priv *qpriv;
 
+#ifndef TC956X_ETH0
+	if (res->port_num == RM_PF0_ID)
+		return ret;
+#endif
+#ifndef TC956X_ETH1
+	if (res->port_num == RM_PF1_ID)
+		return ret;
+#endif
+
 #ifdef RBTC9563_3MA
 #ifdef RBTC9563_3DB
 	tc956x_GPIO_OutputConfigPin(priv, GPIO_12, 0);
@@ -223,6 +232,15 @@ int tc956x_platform_remove(struct tc956xmac_priv *priv)
 	int ret = 0;
 	struct tc956x_qcom_priv *qpriv = to_priv(priv);
 
+#ifndef TC956X_ETH0
+	if (priv->plat->port_num == RM_PF0_ID)
+		return ret;
+#endif
+#ifndef TC956X_ETH1
+	if (priv->plat->port_num == RM_PF1_ID)
+		return ret;
+#endif
+
 	dev_dbg(priv->device, "Freeing QPS615 platform resources\n");
 
 	ret = tc956x_phy_power_off(priv);
@@ -243,6 +261,15 @@ int tc956x_platform_suspend(struct tc956xmac_priv *priv)
 {
 	int ret = 0;
 
+#ifndef TC956X_ETH0
+	if (priv->plat->port_num == RM_PF0_ID)
+		return ret;
+#endif
+#ifndef TC956X_ETH1
+	if (priv->plat->port_num == RM_PF1_ID)
+		return ret;
+#endif
+
 	if (priv->wolopts) {
 		ret = enable_irq_wake(priv->wol_irq);
 		if (unlikely(ret))
@@ -260,6 +287,15 @@ int tc956x_platform_suspend(struct tc956xmac_priv *priv)
 int tc956x_platform_resume(struct tc956xmac_priv *priv)
 {
 	int ret = 0;
+
+#ifndef TC956X_ETH0
+	if (priv->plat->port_num == RM_PF0_ID)
+		return ret;
+#endif
+#ifndef TC956X_ETH1
+	if (priv->plat->port_num == RM_PF1_ID)
+		return ret;
+#endif
 
 #ifdef RBTC9563_3MA
 #ifdef RBTC9563_3DB
