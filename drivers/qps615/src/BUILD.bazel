@@ -1,0 +1,3 @@
+load(":qps615.bzl", "define_qps615")
+
+define_qps615()

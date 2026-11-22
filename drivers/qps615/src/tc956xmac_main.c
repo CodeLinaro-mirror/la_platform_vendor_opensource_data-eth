@@ -711,14 +711,14 @@ int tc956x_dump_regs(struct net_device *net_device, struct tc956x_regs *regs)
 	}
 
 	/* Driver & FW Information */
-	strlcpy(regs->info.driver, TC956X_RESOURCE_NAME, sizeof(regs->info.driver));
-	strlcpy(regs->info.version, DRV_MODULE_VERSION, sizeof(regs->info.version));
+	strscpy(regs->info.driver, TC956X_RESOURCE_NAME, sizeof(regs->info.driver));
+	strscpy(regs->info.version, DRV_MODULE_VERSION, sizeof(regs->info.version));
 
 	reg = readl(priv->tc956x_SRAM_pci_base_addr + TC956X_M3_DBG_VER_START);
 	fw_version = (struct tc956x_version *)(&reg);
 	scnprintf(fw_version_str, sizeof(fw_version_str), "FW Version %s_%d.%d-%d", (fw_version->rel_dbg == 'D')?"DBG":"REL",
 					fw_version->major, fw_version->minor, fw_version->sub_minor);
-	strlcpy(regs->info.fw_version, fw_version_str, sizeof(regs->info.fw_version));
+	strscpy(regs->info.fw_version, fw_version_str, sizeof(regs->info.fw_version));
 
 	/* Updating statistics */
 	tc956xmac_mmc_read(priv, priv->mmcaddr, &priv->mmc);
@@ -2996,6 +2996,7 @@ static void tc956xmac_mac_flow_ctrl(struct tc956xmac_priv *priv, u32 duplex)
 			priv->pause, tx_cnt);
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 static void tc956xmac_validate(struct phylink_config *config,
 			    unsigned long *supported,
 			    struct phylink_link_state *state)
@@ -3098,6 +3099,39 @@ static void tc956xmac_validate(struct phylink_config *config,
 	bitmap_andnot(state->advertising, state->advertising, mask,
 			__ETHTOOL_LINK_MODE_MASK_NBITS);
 }
+#else
+static unsigned long tc956xmac_mac_get_caps(struct phylink_config *config,
+					  phy_interface_t interface)
+{
+	struct tc956xmac_priv *priv = netdev_priv(to_net_dev(config->dev));
+	unsigned long capabilities = MAC_SYM_PAUSE | MAC_ASYM_PAUSE |
+				     MAC_10 | MAC_100 | MAC_1000;
+	int max_speed = priv->plat->max_speed;
+
+	(void)interface;
+	if (max_speed > 0 && max_speed < 1000)
+		capabilities &= ~MAC_1000FD;
+	else if (priv->plat->has_xgmac) {
+		if (!max_speed || max_speed >= 2500)
+			capabilities |= MAC_2500FD;
+		if (!max_speed || max_speed >= 5000)
+			capabilities |= MAC_5000FD;
+		if (!max_speed || max_speed >= 10000)
+			capabilities |= MAC_10000FD;
+	}
+
+	if (priv->plat->port_interface == ENABLE_USXGMII_INTERFACE)
+		capabilities &= ~(MAC_10 | MAC_100 | MAC_1000);
+	if (priv->plat->port_interface == ENABLE_USXGMII_5G_INTERFACE)
+		capabilities &= ~MAC_10000FD;
+	if (priv->plat->port_interface == ENABLE_USXGMII_2_5G_INTERFACE)
+		capabilities &= ~(MAC_10000FD | MAC_5000FD);
+	if (priv->plat->tx_queues_to_use > 1)
+		capabilities &= ~MAC_1000HD;
+
+	return capabilities;
+}
+#endif
 #endif  /* TC956X_SRIOV_VF */
 
 #ifndef TC956X_SRIOV_VF
@@ -3906,7 +3940,11 @@ static void tc956xmac_mac_link_down(struct phylink_config *config,
 static inline bool tc956x_phy_check_valid(int speed, int duplex,
 				   unsigned long *features)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	return phy_check_valid(speed, duplex, features);
+#else
 	return !!phy_lookup_setting(speed, duplex, features, true);
+#endif
 }
 
 static void tc956x_mmd_eee_adv_to_linkmode_5G_2_5G(unsigned long *advertising, u16 eee_adv)
@@ -4455,7 +4493,11 @@ static void tc956xmac_mac_link_up(struct phylink_config *config,
 }
 
 static const struct phylink_mac_ops tc956xmac_phylink_mac_ops = {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	.mac_get_caps = tc956xmac_mac_get_caps,
+#else
 	.validate = tc956xmac_validate,
+#endif
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 5, 0)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
 	.mac_pcs_get_state = tc956xmac_mac_pcs_get_state,
@@ -4592,7 +4634,7 @@ static int tc956xmac_init_phy(struct net_device *dev)
 	int ret = -ENODEV; /* Query No. QPSSW-245, TC956X_Host_Driver-industrial_limited_tested_20250926_V_06-00-00-QPSSW-245.patch */
 	struct phy_device *phydev = NULL;
 	int addr = priv->plat->phy_addr;
-	struct ethtool_eee edata;
+	struct tc956x_ethtool_eee edata = {};
 
 	node = priv->plat->phylink_node; /*phylink_node should be updated with DT information in platform specific code */
 
@@ -4694,14 +4736,18 @@ static int tc956xmac_init_phy(struct net_device *dev)
 	}
 	/* Enable or disable EEE Advertisement based on eee_enabled settings which might be set using module param */
 	edata.eee_enabled = priv->eee_enabled;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	linkmode_zero(edata.advertised);
+#else
 	edata.advertised = 0;
+#endif
 
 	if (priv->phylink) {
 		if ((priv->plat->interface != PHY_INTERFACE_MODE_RGMII) &&
 			(priv->plat->interface != PHY_INTERFACE_MODE_RGMII_ID)) {
 			netdev_info(priv->dev, "Ethtool EEE Setting\n");
 			phylink_ethtool_set_eee(priv->phylink, &edata);
-#ifdef TC956X_5_G_2_5_G_EEE_SUPPORT
+#if defined(TC956X_5_G_2_5_G_EEE_SUPPORT) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 			/* Enable EEE for 2.5G and 5G speeds, when driver is loaded with EEE ON module param. */
 			netdev_info(priv->dev, "Ethtool EEE Setting for 5G/2.5G\n");
 			ret |= phy_ethtool_set_eee_2p5(phydev, &edata);
@@ -4742,6 +4788,10 @@ static int tc956xmac_phy_setup(struct tc956xmac_priv *priv)
 
 	priv->phylink_config.dev = &priv->dev->dev;
 	priv->phylink_config.type = PHYLINK_NETDEV;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	priv->phylink_config.mac_capabilities =
+		tc956xmac_mac_get_caps(&priv->phylink_config, mode);
+#endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
 	/* Set the platform/firmware specified interface mode */
@@ -6651,7 +6701,10 @@ static void tc956xmac_init_coalesce(struct tc956xmac_priv *priv)
 		if (priv->plat->tx_dma_ch_owner[chan_no] != USE_IN_TC956X_SW)
 			continue;
 #endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+		hrtimer_setup(&tx_q->txtimer, tc956xmac_tx_timer,
+			      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
 		hrtimer_init(&tx_q->txtimer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 		tx_q->txtimer.function = tc956xmac_tx_timer;
 #else
@@ -10437,7 +10490,7 @@ static void tc956xmac_poll_controller(struct net_device *dev)
 int tc956xmac_rx_parser_configuration(struct tc956xmac_priv *priv)
 {
 	int ret = -EINVAL, re_init_eee = 0, dly_cnt = 0, ret_val;
-	struct ethtool_eee edata;
+	struct tc956x_ethtool_eee edata = {};
 
 #ifndef TC956X_SRIOV_VF
 	/* Disable EEE before configuring FRP */
@@ -10463,7 +10516,9 @@ int tc956xmac_rx_parser_configuration(struct tc956xmac_priv *priv)
 
 			tc956xmac_disable_eee_mode(priv);
 			ret_val = phylink_ethtool_set_eee(priv->phylink, &edata);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 			ret_val |= phy_ethtool_set_eee_2p5(priv->dev->phydev, &edata);
+#endif
 			if (ret_val)
 				KPRINT_INFO("Phylink EEE config error\n\r");
 
@@ -10512,8 +10567,10 @@ int tc956xmac_rx_parser_configuration(struct tc956xmac_priv *priv)
 				KPRINT_INFO("Error in init_eee\n\r");
 
 			ret_val = phylink_ethtool_set_eee(priv->phylink, &edata);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 			if (priv->dev->phydev) /* Query No. QPSSW-245, TC956X_Host_Driver-industrial_limited_tested_20250926_V_06-00-00-QPSSW-245.patch */
 				ret_val |= phy_ethtool_set_eee_2p5(priv->dev->phydev, &edata);
+#endif
 			if (ret_val)
 				KPRINT_INFO("Phylink EEE config error\n\r");
 
@@ -11321,10 +11378,14 @@ static int tc956xmac_ioctl_set_phy_loopback(struct tc956xmac_priv *priv, void __
 	priv->phy_loopback_mode = ioctl_data.flags;
 
 #ifdef TC956X
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	ret = phy_loopback(priv->dev->phydev, priv->phy_loopback_mode, 0);
+#else
 	if (priv->phy_loopback_mode)
 		ret = phy_loopback(priv->dev->phydev, true);
 	else
 		ret = phy_loopback(priv->dev->phydev, false);
+#endif
 
 	if (ret)
 		return ret;

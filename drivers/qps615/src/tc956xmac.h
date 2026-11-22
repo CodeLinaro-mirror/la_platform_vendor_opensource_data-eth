@@ -225,6 +225,12 @@
 #include <linux/net_tstamp.h>
 #include <linux/reset.h>
 #include <linux/version.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+#define tc956x_ethtool_eee ethtool_keee
+#else
+#define tc956x_ethtool_eee ethtool_eee
+#endif
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6,6,0)
 #include <net/page_pool.h>
 #else

@@ -941,18 +941,18 @@ static void tc956xmac_ethtool_getdrvinfo(struct net_device *dev,
 								fw_version->major, fw_version->minor,
 								fw_version->sub_minor);
 
-	strlcpy(info->fw_version, fw_version_str, sizeof(info->fw_version));
+	strscpy(info->fw_version, fw_version_str, sizeof(info->fw_version));
 
 	if (priv->plat->has_gmac || priv->plat->has_gmac4)
-		strlcpy(info->driver, GMAC_ETHTOOL_NAME, sizeof(info->driver));
+		strscpy(info->driver, GMAC_ETHTOOL_NAME, sizeof(info->driver));
 	else if (priv->plat->has_xgmac)
-		strlcpy(info->driver, XGMAC_ETHTOOL_NAME, sizeof(info->driver));
+		strscpy(info->driver, XGMAC_ETHTOOL_NAME, sizeof(info->driver));
 	else
-		strlcpy(info->driver, MAC100_ETHTOOL_NAME,
+		strscpy(info->driver, MAC100_ETHTOOL_NAME,
 			sizeof(info->driver));
 
-	strlcpy(info->version, DRV_MODULE_VERSION, sizeof(info->version));
-	strlcpy(info->bus_info, pci_name(pdev), sizeof(info->bus_info));
+	strscpy(info->version, DRV_MODULE_VERSION, sizeof(info->version));
+	strscpy(info->bus_info, pci_name(pdev), sizeof(info->bus_info));
 
 	info->n_priv_flags = TC956X_PRIV_FLAGS_STR_LEN;
 }
@@ -1932,7 +1932,7 @@ int phy_ethtool_set_eee_local(struct phy_device *phydev, struct ethtool_eee *dat
 
 #endif
 
-#ifdef TC956X_5_G_2_5_G_EEE_SUPPORT
+#if defined(TC956X_5_G_2_5_G_EEE_SUPPORT) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 
 static inline u16 tc956x_ethtool_adv_to_mmd_eee_adv2_t(u32 adv)
 {
@@ -2038,7 +2038,7 @@ static int tc956xmac_ethtool_op_get_eee(struct net_device *dev,
 }
 #endif
 static int tc956xmac_ethtool_op_set_eee(struct net_device *dev,
-				     struct ethtool_eee *edata)
+				     struct tc956x_ethtool_eee *edata)
 {
 	struct tc956xmac_priv *priv = netdev_priv(dev);
 #ifndef TC956X_SRIOV_VF
@@ -2074,7 +2074,9 @@ static int tc956xmac_ethtool_op_set_eee(struct net_device *dev,
 #ifndef DEBUG_EEE
 	ret = phylink_ethtool_set_eee(priv->phylink, edata);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
 	ret |= phy_ethtool_set_eee_2p5(priv->dev->phydev, edata);
+#endif
 #else
 	ret = phy_ethtool_set_eee_local(priv->dev->phydev, edata);
 #endif
@@ -2088,6 +2090,28 @@ static int tc956xmac_ethtool_op_set_eee(struct net_device *dev,
 
 	return 0;
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+static int tc956xmac_ethtool_op_get_keee(struct net_device *dev,
+				       struct ethtool_keee *edata)
+{
+	struct tc956xmac_priv *priv = netdev_priv(dev);
+	int ret;
+
+	if (!priv->dma_cap.eee)
+		return -EOPNOTSUPP;
+
+	ret = phylink_ethtool_get_eee(priv->phylink, edata);
+	if (ret)
+		return ret;
+
+	edata->eee_enabled = priv->eee_enabled;
+	edata->eee_active = priv->eee_active;
+	edata->tx_lpi_timer = priv->tx_lpi_timer;
+	edata->tx_lpi_enabled = edata->eee_enabled;
+	return 0;
+}
+#endif
 
 static u32 tc956xmac_usec2riwt(u32 usec, struct tc956xmac_priv *priv)
 {
@@ -2402,7 +2426,11 @@ static int tc956xmac_set_rxfh(struct net_device *dev, const u32 *indir,
 #endif
 
 static int tc956xmac_get_ts_info(struct net_device *dev,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+			      struct kernel_ethtool_ts_info *info)
+#else
 			      struct ethtool_ts_info *info)
+#endif
 {
 	struct tc956xmac_priv *priv = netdev_priv(dev);
 
@@ -2558,7 +2586,11 @@ static const struct ethtool_ops tc956xmac_ethtool_ops = {
 	.get_wol = tc956xmac_get_wol,
 	.set_wol = tc956xmac_set_wol,
 #endif
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
+	.get_eee = tc956xmac_ethtool_op_get_keee,
+#else
 	.get_eee = tc956xmac_ethtool_op_get_eee,
+#endif
 	.set_eee = tc956xmac_ethtool_op_set_eee,
 	.get_sset_count	= tc956xmac_get_sset_count,
 #ifndef TC956X
