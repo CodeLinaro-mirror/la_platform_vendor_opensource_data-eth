@@ -40,4 +40,8 @@ int stmmac_ioss_channel_status_ethtool(struct ioss_channel *ch,
 				       struct ioss_channel_status *status,
 				       const struct ioss_ethtool_stats *estats);
 
+/* Lock-free ifconfig stats path (defined in stmmac_ioss_stats.c) */
+int stmmac_ioss_get_mmc_counter_value(struct ioss_device *idev,
+				      struct ioss_device_stats *statistics);
+
 #endif /* __STMMAC_IOSS_H__ */

@@ -308,3 +308,73 @@ int stmmac_ioss_channel_status_ethtool(struct ioss_channel *ch,
 {
 	return __stmmac_ioss_channel_status(ch, status, estats);
 }
+
+int stmmac_ioss_get_mmc_counter_value(struct ioss_device *idev,
+				      struct ioss_device_stats *statistics)
+{
+	u64 *data;
+	u8 *strings;
+	int strings_count = 0;
+	struct ethtool_stats stats;
+	struct ioss_interface *iface = &idev->interface;
+	const struct ethtool_ops *ops = iface->ethtool_ops_real;
+
+	ioss_dev_dbg(idev, "Enter");
+
+	if (!ops || !ops->get_sset_count ||
+	    !ops->get_ethtool_stats || !ops->get_strings)
+		return -EOPNOTSUPP;
+
+	strings_count = ops->get_sset_count(idev->net_dev, ETH_SS_STATS);
+
+	data = kcalloc(strings_count, sizeof(u64), GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+
+	strings = kcalloc(strings_count, ETH_GSTRING_LEN, GFP_KERNEL);
+	if (!strings) {
+		kfree_sensitive(data);
+		return -ENOMEM;
+	}
+
+	memset(&stats, 0, sizeof(stats));
+	stats.n_stats = strings_count;
+
+	ops->get_ethtool_stats(idev->net_dev, &stats, data);
+
+	ops->get_strings(idev->net_dev, ETH_SS_STATS, strings);
+
+	statistics->emac_rx_packets =
+		get_stats_data("mmc_rx_framecount_gb", data, strings, strings_count);
+	statistics->emac_tx_packets =
+		get_stats_data("mmc_tx_framecount_gb", data, strings, strings_count);
+	statistics->emac_rx_bytes =
+		get_stats_data("mmc_rx_octetcount_gb", data, strings, strings_count);
+	statistics->emac_tx_bytes =
+		get_stats_data("mmc_tx_octetcount_gb", data, strings, strings_count);
+	statistics->emac_rx_pause_frames =
+		get_stats_data("mmc_rx_pause_frames", data, strings, strings_count);
+	statistics->emac_tx_pause_frames =
+		get_stats_data("mmc_tx_pause_frame", data, strings, strings_count);
+	statistics->emac_rx_drops =
+		get_stats_data("mmc_rx_discard_frames_gb", data, strings, strings_count);
+	statistics->emac_rx_multicast_packets =
+		get_stats_data("mmc_rx_multicastframe_g", data, strings, strings_count);
+	statistics->emac_tx_errors =
+		get_stats_data("mmc_tx_underflow_error", data, strings, strings_count);
+	statistics->emac_rx_errors =
+		get_stats_data("mmc_rx_length_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_crc_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_align_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_run_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_jabber_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_watchdog_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_packet_assembly_err_cntr", data, strings, strings_count) +
+		get_stats_data("mmc_rx_packet_smd_err_cntr", data, strings, strings_count) +
+		get_stats_data("mmc_rx_fifo_overflow", data, strings, strings_count);
+
+	kfree_sensitive(data);
+	kfree_sensitive(strings);
+
+	return 0;
+}
