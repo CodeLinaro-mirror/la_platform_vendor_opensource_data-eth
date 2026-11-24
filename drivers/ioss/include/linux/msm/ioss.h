@@ -553,6 +553,7 @@ struct ioss_device_stats {
 	u64 exp_tx_drops;
 	u64 emac_rx_packets;
 	u64 emac_tx_packets;
+	u64 emac_rx_multicast_packets;
 	u64 emac_rx_bytes;
 	u64 emac_tx_bytes;
 	u64 emac_rx_errors;
@@ -784,6 +785,8 @@ struct ioss_driver_ops {
 	int (*receive_skb)(struct ioss_channel *ch, struct sk_buff *skb);
 	int (*update_skb)(struct ioss_channel *ch, struct sk_buff *skb);
 	void (*xmit_done)(struct ioss_channel *ch, struct sk_buff *skb, int status, bool wake_queue);
+	int (*get_mmc_counter_value)(struct ioss_device *idev,
+				     struct ioss_device_stats *stats);
 };
 
 #define ioss_dev_op(idev, op, args...) \

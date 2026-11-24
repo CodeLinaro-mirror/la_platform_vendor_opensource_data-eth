@@ -111,7 +111,11 @@ static void __netdev_get_stats64(struct net_device *net_dev,
 		struct rtnl_link_stats64 *stats)
 {
 	struct ioss_interface *iface = NULL;
+	struct ioss_device *idev = NULL;
 	const struct net_device_ops *real_ops = NULL;
+	struct ioss_device_stats glue_stats;
+	int rc, ipa_ret;
+	struct ipa_drop_stats drop_stats;
 
 	if (!net_dev)
 		return;
@@ -120,6 +124,7 @@ static void __netdev_get_stats64(struct net_device *net_dev,
 	if (!iface)
 		return;
 
+	idev = ioss_iface_dev(iface);
 	real_ops = iface->netdev_ops_real;
 	/* Retrieve stats for direct software path. Modeled after kernel API
 	 * dev_get_stats().
@@ -132,9 +137,29 @@ static void __netdev_get_stats64(struct net_device *net_dev,
 	else
 		netdev_stats_to_stats64(stats, &net_dev->stats);
 
-	/* Add exception path stats */
-	stats->rx_packets += iface->exception_stats.rx_packets;
-	stats->rx_bytes += iface->exception_stats.rx_bytes;
+	memset(&glue_stats, 0, sizeof(struct ioss_device_stats));
+
+	rc = ioss_dev_op(idev, get_mmc_counter_value, idev, &glue_stats);
+	if (rc) {
+		ioss_dev_log(idev, "get_mmc_counter_value callback failed %s",
+			     net_dev->name);
+		return;
+	}
+
+	memset(&drop_stats, 0, sizeof(struct ipa_drop_stats));
+	ipa_ret = ipa_client_get_stats(-1, iface->instance_id, &drop_stats);
+	if (ipa_ret)
+		ioss_dev_log(idev, " ipa_client_get_stats failed %s", net_dev->name);
+
+	stats->multicast  = glue_stats.emac_rx_multicast_packets;
+	stats->rx_packets = glue_stats.emac_rx_packets;
+	stats->tx_packets = glue_stats.emac_tx_packets;
+	stats->rx_bytes   = glue_stats.emac_rx_bytes;
+	stats->tx_bytes   = glue_stats.emac_tx_bytes;
+	stats->rx_dropped += glue_stats.emac_rx_drops;
+	stats->tx_errors  += glue_stats.emac_tx_errors;
+	stats->rx_errors   = glue_stats.emac_rx_errors;
+	stats->tx_dropped += drop_stats.drop_packet_cnt;
 }
 
 static void __hijack_netdev_ops(struct ioss_interface *iface)
@@ -175,7 +200,6 @@ static void ioss_net_event_register(struct ioss_interface *iface,
 {
 	struct net_device *net_dev = netdev_notifier_info_to_dev(ptr);
 	struct ioss_device *idev = ioss_iface_dev(iface);
-	struct ioss_driver *idrv = NULL;
 
 	ioss_dev_log(idev, "Register event for %s", net_dev->name);
 
@@ -190,11 +214,9 @@ static void ioss_net_event_register(struct ioss_interface *iface,
 		return;
 	}
 
-	idrv = idev->dev.driver ? to_ioss_driver(idev->dev.driver) : NULL;
-	if (idrv && idrv->ops && !idrv->ops->receive_skb)
-		__hijack_netdev_ops(iface);
-
 	ioss_ethtool_hijack_stats(iface);
+
+	__hijack_netdev_ops(iface);
 
 	ioss_net_xps_reset(iface);
 
@@ -206,13 +228,10 @@ static void ioss_net_event_unregister(struct ioss_interface *iface,
 {
 	struct net_device *net_dev = netdev_notifier_info_to_dev(ptr);
 	struct ioss_device *idev = ioss_iface_dev(iface);
-	struct ioss_driver *idrv = NULL;
 
 	ioss_dev_log(idev, "Unregister event for %s", net_dev->name);
 
-	idrv = idev->dev.driver ? to_ioss_driver(idev->dev.driver) : NULL;
-	if (idrv && idrv->ops && !idrv->ops->receive_skb)
-		__restore_netdev_ops(iface);
+	__restore_netdev_ops(iface);
 
 	ioss_ethtool_restore_stats(iface);
 	ioss_bus_unregister_iface(iface);
