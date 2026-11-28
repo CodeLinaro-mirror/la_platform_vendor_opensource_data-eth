@@ -5056,14 +5056,18 @@ static void tc956xmac_free_tx_buffer(struct tc956xmac_priv *priv, u32 queue, int
 						 tx_q->tx_skbuff_dma[i].len,
 						 DMA_TO_DEVICE);
 		}
+
+		tx_q->tx_skbuff_dma[i].buf = 0;
+		tx_q->tx_skbuff_dma[i].len = 0;
+		tx_q->tx_skbuff_dma[i].map_as_page = false;
+		tx_q->tx_skbuff_dma[i].last_segment = false;
+		tx_q->tx_skbuff_dma[i].is_jumbo = false;
 	}
 
 	if (tx_q->tx_skbuff) {
 		if (tx_q->tx_skbuff[i]) {
 			dev_kfree_skb_any(tx_q->tx_skbuff[i]);
 			tx_q->tx_skbuff[i] = NULL;
-			tx_q->tx_skbuff_dma[i].buf = 0;
-			tx_q->tx_skbuff_dma[i].map_as_page = false;
 		}
 	}
 }
@@ -8234,6 +8238,105 @@ static void tc956xmac_tso_allocator(struct tc956xmac_priv *priv, dma_addr_t des,
 }
 
 /**
+ * tc956xmac_xmit_dma_map_err_unwind - roll back a partially built TX packet
+ * @priv: driver private structure
+ * @queue: TX queue/channel index
+ * @first_tx: value of tx_q->cur_tx captured at entry of the xmit function
+ * @first_entry: index of this packet's first data descriptor
+ * @nfrags: number of skb fragments for this packet
+ * @skb: packet being dropped after DMA mapping failure
+ *
+ * Description: On a DMA mapping failure the transmit function may already
+ * have mapped some buffers, set descriptor OWN bits (including VLAN-insert
+ * and GPTP one-step-timestamp context descriptors), stored the skb pointer
+ * into tx_q->tx_skbuff[] and, depending on which mapping failed, advanced
+ * tx_q->cur_tx. Leaving that state in place lets tc956xmac_tx_clean() later
+ * walk a half-built packet: it may consume an skb that xmit is about to free
+ * (double free -> refcount underflow / use-after-free) or stall on a stale
+ * OWN=1 descriptor.
+ *
+ * This helper cleans every descriptor this packet could have touched. The
+ * range starts at @first_tx (so VLAN/GPTP context descriptors emitted before
+ * @first_entry are cleared too) and ends at the later of tx_q->cur_tx and
+ * first_entry + nfrags + 1 (so descriptors written by the fragment loop are
+ * covered even when the failure happened before cur_tx was advanced). For
+ * each entry it uses tc956xmac_free_tx_buffer() to unmap any DMA buffer,
+ * reset the software shadow state and NULL the tx_skbuff[] slot, then clears
+ * the descriptor (dropping OWN). If the range is consistent with @skb,
+ * cur_tx is rewound to @first_tx.
+ *
+ * Return: true if @skb was already attached to the ring and was freed by
+ * tc956xmac_free_tx_buffer(), false if the caller still owns and must free it.
+ */
+static bool tc956xmac_xmit_dma_map_err_unwind(struct tc956xmac_priv *priv,
+					      u32 queue, unsigned int first_tx,
+					      unsigned int first_entry,
+					      int nfrags,
+					      struct sk_buff *skb)
+{
+	struct tc956xmac_tx_queue *tx_q = &priv->tx_queue[queue];
+	unsigned int entry = first_tx;
+	unsigned int count, count_frags, count_curtx, i;
+	bool unexpected_skb = false;
+	bool skb_freed = false;
+
+	/* Number of descriptors to clean, counted forward from first_tx as a
+	 * ring distance. Two independent bounds are combined:
+	 *
+	 *  - count_frags covers the context descriptor(s) at [first_tx,
+	 *    first_entry) plus this packet's header and fragment descriptors
+	 *    [first_entry, first_entry + nfrags]. This is needed for the
+	 *    non-TSO fragment-loop failure, where cur_tx has NOT been advanced
+	 *    yet but fragment descriptors were already written.
+	 *
+	 *  - count_curtx covers everything up to cur_tx, needed for the
+	 *    header-map failure (cur_tx already advanced past the packet) and
+	 *    for TSO, where tso_allocator() splits the payload into more
+	 *    descriptors than nfrags.
+	 *
+	 * Taking the larger of the two makes the cleanup correct at every
+	 * goto dma_map_err site in both xmit paths. Entries that were never
+	 * mapped are skipped by tc956xmac_free_tx_buffer(), so over-counting
+	 * into this packet's own reserved (tx_avail-guaranteed) slots is
+	 * harmless.
+	 */
+	count_frags = (first_entry + nfrags + 1 - first_tx) & (DMA_TX_SIZE - 1);
+	count_curtx = (tx_q->cur_tx - first_tx) & (DMA_TX_SIZE - 1);
+	count = max(count_frags, count_curtx);
+
+	for (i = 0; i < count; i++) {
+		struct dma_desc *p;
+
+		if (priv->extend_desc)
+			p = &((tx_q->dma_etx + entry)->basic);
+		else if (tx_q->tbs & TC956XMAC_TBS_AVAIL)
+			p = &((tx_q->dma_entx + entry)->basic);
+		else
+			p = tx_q->dma_tx + entry;
+
+		if (tx_q->tx_skbuff && tx_q->tx_skbuff[entry]) {
+			if (WARN_ON_ONCE(tx_q->tx_skbuff[entry] != skb)) {
+				unexpected_skb = true;
+				break;
+			}
+			skb_freed = true;
+		}
+
+		tc956xmac_free_tx_buffer(priv, queue, entry);
+
+		/* Clear the descriptor so the DMA engine cannot pick it up */
+		tc956xmac_release_tx_desc(priv, p, priv->mode);
+
+		entry = TC956XMAC_GET_ENTRY(entry, DMA_TX_SIZE);
+	}
+
+	if (!unexpected_skb)
+		tx_q->cur_tx = first_tx;
+
+	return skb_freed;
+}
+
+/**
  *  tc956xmac_tso_xmit - Tx entry point of the driver for oversized frames (TSO)
  *  @skb : the socket buffer
  *  @dev : device pointer
@@ -8515,7 +8618,20 @@ static netdev_tx_t tc956xmac_tso_xmit(struct sk_buff *skb, struct net_device *de
 
 dma_map_err:
 	dev_err(priv->device, "Tx dma map failed\n");
-	dev_kfree_skb(skb);
+	/* If an MSS context descriptor was prepared and then removed by the
+	 * unwind below, hardware never saw the new MSS. Invalidate the cache
+	 * so the next TSO packet emits the MSS context again when needed.
+	 */
+	tx_q->mss = 0;
+	/* Roll back every descriptor/buffer this packet already committed
+	 * before freeing the skb, so tc956xmac_tx_clean() cannot later walk a
+	 * half-built packet (double free / refcount underflow / use-after-free
+	 * or a stall on a stale OWN=1 descriptor). Reachable under memory
+	 * pressure, when the IOMMU/SMMU DMA mapping can transiently fail.
+	 */
+	if (!tc956xmac_xmit_dma_map_err_unwind(priv, queue, first_tx,
+					       first_entry, nfrags, skb))
+		dev_kfree_skb_any(skb);
 	priv->dev->stats.tx_dropped++;
 	return NETDEV_TX_OK;
 }
@@ -8545,9 +8661,12 @@ static netdev_tx_t tc956xmac_xmit(struct sk_buff *skb, struct net_device *dev)
 	dma_addr_t des;
 	u64 ns = 0;
 	u32 ts_low, ts_high;
+	u32 old_tx_count_frames;
+	bool tx_bytes_accounted = false;
 
 	tx_q = &priv->tx_queue[queue];
 	first_tx = tx_q->cur_tx;
+	old_tx_count_frames = tx_q->tx_count_frames;
 
 	KPRINT_DEBUG1("tso en = %d\n", priv->tso);
 	KPRINT_DEBUG1("skb tso en = %d\n", skb_is_gso(skb));
@@ -8752,6 +8871,7 @@ static netdev_tx_t tc956xmac_xmit(struct sk_buff *skb, struct net_device *dev)
 	}
 
 	dev->stats.tx_bytes += skb->len;
+	tx_bytes_accounted = true;
 
 	if (priv->sarc_type)
 		tc956xmac_set_desc_sarc(priv, first, priv->sarc_type);
@@ -8900,7 +9020,29 @@ static netdev_tx_t tc956xmac_xmit(struct sk_buff *skb, struct net_device *dev)
 
 dma_map_err:
 	netdev_err(priv->dev, "Tx DMA map failed\n");
-	dev_kfree_skb(skb);
+	/* Restore software-only state updated before the final header mapping
+	 * can fail. Without this, a dropped packet can still perturb stats and
+	 * TX interrupt coalescing state.
+	 */
+	tx_q->tx_count_frames = old_tx_count_frames;
+	if (tx_bytes_accounted)
+		dev->stats.tx_bytes -= skb->len;
+
+	/* Roll back everything already committed for this packet before the
+	 * mapping failure. Otherwise tx_q->tx_skbuff[] may be left pointing at
+	 * the skb we are about to free (dangling pointer) and tx_q->cur_tx and
+	 * descriptor OWN bits are left advanced/set. The TX-completion path
+	 * (tc956xmac_tx_clean) would then consume the already-freed skb,
+	 * causing a double free / refcount underflow / use-after-free crash,
+	 * or stall on a stale OWN=1 descriptor. This handles all three
+	 * goto dma_map_err sites (jumbo, fragment loop, header map), which
+	 * differ in whether cur_tx and tx_skbuff[] have been updated yet.
+	 * Especially reachable under memory pressure, when the IOMMU/SMMU DMA
+	 * mapping can transiently fail.
+	 */
+	if (!tc956xmac_xmit_dma_map_err_unwind(priv, queue, first_tx,
+					       first_entry, nfrags, skb))
+		dev_kfree_skb_any(skb);
 	priv->dev->stats.tx_dropped++;
 	return NETDEV_TX_OK;
 }
