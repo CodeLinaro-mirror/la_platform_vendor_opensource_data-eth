@@ -37,6 +37,9 @@ Usage:
 
 		CONFIG-PARAMS := [ --ipa-offload <enable|disable> ]
 
+	eth-ctl enable-ipa DEV
+	eth-ctl disable-ipa DEV
+
 	eth-ctl show DEV
 
 	eth-ctl unbind DEV
@@ -389,6 +392,26 @@ configure() {
 	return $?
 }
 
+enable_ipa() {
+	if [[ $# -ne 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	interface="$1"
+	set_ipa_offload "enable"
+}
+
+disable_ipa() {
+	if [[ $# -ne 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	interface="$1"
+	set_ipa_offload "disable"
+}
+
 show() {
 	if [[ $# -lt 1 ]]; then
 		print_usage
@@ -444,16 +467,22 @@ do_bind() {
 
 if [ "$1" == "configure" ]; then
 	shift
-	configure $@
+	configure "$@"
 elif [ "$1" == "show" ]; then
 	shift
-	show $@
+	show "$@"
 elif [ "$1" == "unbind" ]; then
 	shift
-	do_unbind $@
+	do_unbind "$@"
 elif [ "$1" == "bind" ]; then
 	shift
-	do_bind $@
+	do_bind "$@"
+elif [ "$1" == "enable-ipa" ]; then
+	shift
+	enable_ipa "$@"
+elif [ "$1" == "disable-ipa" ]; then
+	shift
+	disable_ipa "$@"
 else
 	print_usage
 fi
