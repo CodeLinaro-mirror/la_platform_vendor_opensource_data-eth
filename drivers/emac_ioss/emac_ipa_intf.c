@@ -32,6 +32,17 @@
 #define DESC_OVERFLOW_CHECK_BITS 0xFFFFF
 static u8 mac_addr_default[6] = {0x0, 0x0, 0x0, 0x0, 0x0, 0x0};
 
+void stmmac_update_q2tcmap(struct stmmac_priv *priv, u32 queue, u32 hw_tc)
+{
+	if (queue >= priv->plat->tx_queues_to_use) {
+		netdev_err(priv->dev, "%s: ERROR: invalid tx queue %u\n", __func__, queue);
+		return;
+	}
+
+	stmmac_set_tx_queue_tc(priv, priv->ioaddr, queue, hw_tc);
+}
+EXPORT_SYMBOL_GPL(stmmac_update_q2tcmap);
+
 static bool is_valid_default_ch_config(struct channel_info *channel)
 {
 	if (!channel->ezmesh_enabled && !channel->tsn_enabled
@@ -77,6 +88,22 @@ static bool is_valid_tsn_ch_config(struct channel_info *channel)
 	return false;
 }
 
+static bool is_valid_pppoe_ch_config(struct channel_info *channel)
+{
+	if (!channel->pppoe_enabled)
+		return false;
+
+	if (channel->traffic_type_info == IOSS_TRAFFIC_BE
+		&& channel->channel_num == PPPOE_CHANNEL_RX_TX_BE)
+		return true;
+
+	if (channel->traffic_type_info == IOSS_TRAFFIC_BE_TAGGED
+		&& channel->channel_num == PPPOE_CHANNEL_RX_TX_BE_TAGGED)
+		return true;
+
+	return false;
+}
+
 static bool is_valid_pppoe_qos_ch_config(struct channel_info *channel)
 {
 	if (!channel->pppoe_qos_enabled)
@@ -113,6 +140,7 @@ static bool valid_ch_config(struct channel_info *channel)
 		|| is_valid_easymesh_ch_config(channel)
 		|| is_valid_tsn_ch_config(channel)
 		|| is_valid_qos_ch_config(channel)
+		|| is_valid_pppoe_ch_config(channel)
 		|| is_valid_pppoe_qos_ch_config(channel));
 }
 
@@ -143,7 +171,7 @@ static void rgmii_updatel(struct qcom_ethqos *ethqos,
 	rgmii_writel(ethqos, temp, offset);
 }
 
-static int enable_ezmesh_vlan_filtering(struct stmmac_priv *priv)
+static int enable_vlan_filtering(struct stmmac_priv *priv)
 {
 	int ret = 0;
 
@@ -166,7 +194,7 @@ static int enable_ezmesh_vlan_filtering(struct stmmac_priv *priv)
 	return ret;
 }
 
-static int disable_ezmesh_vlan_filtering(struct stmmac_priv *priv)
+static int disable_vlan_filtering(struct stmmac_priv *priv)
 {
 	int ret = 0;
 
@@ -795,6 +823,9 @@ struct channel_info *request_channel(struct request_channel_input *channel_input
 	if (!strcmp(channel_input->ipa_config_info, "qos"))
 		channel->qos_enabled = true;
 
+	if (!strcmp(channel_input->ipa_config_info, "pppoe"))
+		channel->pppoe_enabled = true;
+
 	if (channel->tsn_enabled) {
 		priv->plat->mka_mcbcq_filtering = false;
 		value = readl(priv->ioaddr + XGMAC_RXQ_CTRL1);
@@ -819,6 +850,11 @@ struct channel_info *request_channel(struct request_channel_input *channel_input
 	else if (channel->qos_enabled) {
 		channel->channel_num = channel_input->channel_num;
 		queue_num = channel->channel_num;
+	}
+	else if((channel->pppoe_enabled) && (channel->traffic_type_info == IOSS_TRAFFIC_BE_TAGGED))
+	{
+		channel->channel_num = PPPOE_CHANNEL_RX_TX_BE_TAGGED;
+		queue_num = PPPOE_QUEUE_RX_TX_BE_TAGGED;
 	}
 	else {
 		channel->channel_num = DEFAULT_CHANNEL_RX_TX;
@@ -893,8 +929,10 @@ struct channel_info *request_channel(struct request_channel_input *channel_input
 #endif
 
 		stmmac_map_mtl_to_dma(priv, priv->hw, queue_num, channel->channel_num);
-		if ((queue_num == EASYMESH_QUEUE_RX_TX_BE) && (channel->ezmesh_enabled))
-			enable_ezmesh_vlan_filtering(priv);
+		if ((queue_num == EASYMESH_QUEUE_RX_TX_BE && channel->ezmesh_enabled) ||
+			(queue_num == PPPOE_QUEUE_RX_TX_BE && channel->pppoe_enabled))
+				enable_vlan_filtering(priv);
+
 
 		if ((queue_num == PPPOE_QOS_QUEUE_RX_BE) && (channel->pppoe_qos_enabled))
 			enable_pppoe_qos_vlan_filtering(priv, channel->pppoe_qos_vlan_id);
@@ -1281,7 +1319,7 @@ int enable_event(struct net_device *ndev, struct channel_info *channel)
 
 	if (channel->direction == CH_DIR_TX) {
 #if IS_ENABLED(CONFIG_ETHQOS_QCOM_SCM)
-		if (channel->ezmesh_enabled)
+		if (channel->ezmesh_enabled || channel->pppoe_enabled)
 		{
 			reg |= (EMAC_CHANNEL_INTR_EN | EMAC0_IPA_TX_INTR_EN | EMAC0_IPA_TX2_INTR_EN);
 		}
@@ -1305,7 +1343,7 @@ int enable_event(struct net_device *ndev, struct channel_info *channel)
 
 	} else if (channel->direction == CH_DIR_RX) {
 #if IS_ENABLED(CONFIG_ETHQOS_QCOM_SCM)
-		if (channel->ezmesh_enabled)
+		if (channel->ezmesh_enabled || channel->pppoe_enabled)
 		{
 			reg |= (EMAC_CHANNEL_INTR_EN | EMAC0_IPA_RX_INTR_EN | EMAC0_IPA_RX2_INTR_EN);
 		}
@@ -1383,7 +1421,7 @@ int disable_event(struct net_device *ndev, struct channel_info *channel)
 	}
 
 	if (channel->direction == CH_DIR_TX) {
-		if (channel->ezmesh_enabled)
+		if (channel->ezmesh_enabled || channel->pppoe_enabled)
 		{
 			reg |= (EMAC0_IPA_TX_INTR_EN | EMAC0_IPA_TX2_INTR_EN);
 		}
@@ -1402,7 +1440,7 @@ int disable_event(struct net_device *ndev, struct channel_info *channel)
 		rgmii_updatel(ethqos, reg, 0, EMAC0_EMAC_INTERRUPT_ENABLE);
 #endif
 	} else if (channel->direction == CH_DIR_RX) {
-		if (channel->ezmesh_enabled || channel->pppoe_qos_enabled)
+		if (channel->ezmesh_enabled || channel->pppoe_enabled || channel->pppoe_qos_enabled)
 		{
 			reg |= (EMAC0_IPA_RX_INTR_EN | EMAC0_IPA_RX2_INTR_EN);
 		}
@@ -1732,8 +1770,8 @@ int stop_channel(struct net_device *ndev, struct channel_info *channel)
 		netdev_dbg(priv->dev, "DMA Rx process stopped in channel = %d\n",
 			   channel->channel_num);
 		stmmac_stop_rx(priv, priv->ioaddr, channel->channel_num);
-		if (channel->ezmesh_enabled)
-			disable_ezmesh_vlan_filtering(priv);
+		if (channel->ezmesh_enabled || channel->pppoe_enabled)
+			disable_vlan_filtering(priv);
 		if (channel->pppoe_qos_enabled)
 			disable_pppoe_qos_vlan_filtering(priv, channel->pppoe_qos_vlan_id);
 		if (channel->channel_num == 0) {
@@ -1858,6 +1896,9 @@ ssize_t stmmac_intf_width(struct stmmac_priv *priv)
 	case SPEED_100:
 		intf_width = 4;
 		break;
+	case SPEED_10:
+		intf_width = 4;
+		break;
 	default:
 		return -EOPNOTSUPP;
 	}
@@ -1876,7 +1917,7 @@ void stmmac_config_qos_cbs(struct stmmac_priv *priv, struct qos_struct *qos_tabl
 {
 	int i = 0;
 
-	for (i = 2; i < priv->plat->tx_queues_to_use; i++) {
+	for (i = 1; i < priv->plat->tx_queues_to_use; i++) {
 		/* Configure queues for CBS*/
 		ioss_qos_dev_log(NULL, "[iemac qos]: queue %d config = %d\n",
 			         i, qos_table_info->tx_routing_info[i].mode_to_use);
@@ -1897,7 +1938,7 @@ void stmmac_config_qos_cbs(struct stmmac_priv *priv, struct qos_struct *qos_tabl
 							 qos_table_info->tx_routing_info[i].idle_slope,
 							 qos_table_info->tx_routing_info[i].hi_credit,
 					  		 qos_table_info->tx_routing_info[i].low_credit);
-			ioss_qos_dev_log(NULL, "[iemac qos]: queue %d bw applied = %d\n",
+			ioss_qos_dev_log(NULL, "[iemac qos]: queue %d bw applied = %u\n",
 			         i, qos_table_info->tx_routing_info[i].acc_bw);
 		}
 	}

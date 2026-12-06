@@ -87,8 +87,8 @@ struct port {
 };
 
 struct tx_cbs_bw {
-    u16 low_bw;
-    u16 high_bw;
+    u32 low_bw;  /* Kbps */
+    u32 high_bw; /* Kbps */
 };
 
 struct qos_filters {
@@ -179,7 +179,7 @@ struct qos_routing_tx {
     u32 handle;
 
     struct tx_cbs_bw cbs_bw;
-    u16 bw_allocated;
+    u32 bw_allocated; /* Kbps */
     struct pcp_array pcp;
 
     void *tx_param_info;
@@ -261,7 +261,7 @@ static inline int getbitpos(int n)
 #define VLAN_UPPER_LIMIT 4095
 
 #define BW_LOWER_LIMIT 0
-#define BW_UPPER_LIMIT 10000
+#define BW_UPPER_LIMIT 10000000 /* Kbps */
 /* Limits End */
 
 #endif /* _IOSS_QOS_H_ */

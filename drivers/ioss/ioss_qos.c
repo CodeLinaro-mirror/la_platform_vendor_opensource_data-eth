@@ -88,7 +88,7 @@ static bool is_valid_vlan_id(u16 vlan_id)
 	return (vlan_id >= VLAN_LOWER_LIMIT && vlan_id <= VLAN_UPPER_LIMIT);
 }
 
-static bool is_valid_bw(u16 bw)
+static bool is_valid_bw(u32 bw)
 {
 	return (bw >= BW_LOWER_LIMIT && bw <= BW_UPPER_LIMIT);
 }
@@ -1536,18 +1536,18 @@ action_err:
 	return -EINVAL;
 }
 
-static ssize_t show_bw(struct device *dev,
+static ssize_t show_bw_kbps(struct device *dev,
 		struct device_attribute *attr, char *user_buf)
 {
 	return 0;
 }
 
-static ssize_t store_bw(struct device *dev,
+static ssize_t store_bw_kbps(struct device *dev,
 		struct device_attribute *attr, const char *user_buf, size_t size)
 {
 	char *bw;
 	int i = 0;
-	u16 bw_val;
+	u32 bw_val;
 	u16 len = 0;
 	char *tmp = NULL;
 	char *dup = kstrdup(user_buf, GFP_KERNEL);
@@ -1577,7 +1577,7 @@ static ssize_t store_bw(struct device *dev,
 	while ( (bw = strsep(&buf, " :")) ) {
 		if (0 == strlen(bw))
 			continue;
-		if (kstrtou16(bw, 10, &bw_val) < 0)
+		if (kstrtou32(bw, 10, &bw_val) < 0)
 			return -EINVAL;
 		if (i == 0)
 			idev->ioss_qos_new_nodes.tx_node->cbs_bw.low_bw = bw_val;
@@ -2071,8 +2071,8 @@ static DEVICE_ATTR(src, S_IRWXU | S_IRUGO | S_IRWXG,
 		show_src, store_src);
 static DEVICE_ATTR(dst, S_IRWXU | S_IRUGO | S_IRWXG,
 		show_dst, store_dst);
-static DEVICE_ATTR(bw, S_IRWXU | S_IRUGO | S_IRWXG,
-		show_bw, store_bw);
+static DEVICE_ATTR(bw_kbps, S_IRWXU | S_IRUGO | S_IRWXG,
+		show_bw_kbps, store_bw_kbps);
 static DEVICE_ATTR(action, S_IRWXU | S_IRUGO | S_IRWXG,
 		show_action, store_action);
 static DEVICE_ATTR(smac, S_IRWXU | S_IRUGO | S_IRWXG,
@@ -2113,7 +2113,7 @@ int ioss_qos_create_sysfs(struct device *dev)
 	__create_sysfs(idev, tc_param_kobj, pcp, 0, qos_id, err_tc_param_sysfs);
 	__create_sysfs(idev, tc_param_kobj, src, 0, qos_id, err_tc_param_sysfs);
 	__create_sysfs(idev, tc_param_kobj, dst, 0, qos_id, err_tc_param_sysfs);
-	__create_sysfs(idev, tc_param_kobj, bw, 0, qos_id, err_tc_param_sysfs);
+	__create_sysfs(idev, tc_param_kobj, bw_kbps, 0, qos_id, err_tc_param_sysfs);
 	__create_sysfs(idev, tc_param_kobj, action, 0, qos_id, err_tc_param_sysfs);
 	__create_sysfs(idev, tc_param_kobj, smac, 0, qos_id, err_tc_param_sysfs);
 	__create_sysfs(idev, tc_param_kobj, dmac, 0, qos_id, err_tc_param_sysfs);
