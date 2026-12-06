@@ -774,6 +774,7 @@ static void ioss_refresh_work(struct work_struct *work)
 	else
 		ioss_iface_set_offline(iface);
 
+	ioss_dev_op(idev, get_ipa_offload_status, iface);
 	ioss_dev_log(idev,
 		"Interface %s state is %s", idev->net_dev->name, if_st_s(iface));
 }

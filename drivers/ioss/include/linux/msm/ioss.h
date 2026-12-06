@@ -699,6 +699,7 @@ struct ioss_driver_ops {
 				  struct ioss_channel_status *status);
 	int (*update_skb)(struct ioss_channel *ch,
 			  struct sk_buff *skb);
+	void (*get_ipa_offload_status)(struct ioss_interface *iface);
 };
 
 #define ioss_dev_op(idev, op, args...) \
