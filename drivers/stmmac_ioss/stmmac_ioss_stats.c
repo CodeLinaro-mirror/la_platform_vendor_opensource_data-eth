@@ -46,17 +46,22 @@ int stmmac_ioss_stats_init(struct ioss_device *idev)
 
 	stmmac_dev->stats_data = kcalloc(stmmac_dev->stats_count, sizeof(u64), GFP_KERNEL);
 	if (!stmmac_dev->stats_data)
-		return -ENOMEM;
+		goto err;
 
 	stmmac_dev->stats_strings = kcalloc(stmmac_dev->stats_count, ETH_GSTRING_LEN, GFP_KERNEL);
-	if (!stmmac_dev->stats_strings) {
-		kfree(stmmac_dev->stats_data);
-		return -ENOMEM;
-	}
+	if (!stmmac_dev->stats_strings)
+		goto err_free_data;
 
 	ops->get_strings(idev->net_dev, ETH_SS_STATS, stmmac_dev->stats_strings);
 
 	return 0;
+
+err_free_data:
+	kfree(stmmac_dev->stats_data);
+	stmmac_dev->stats_data = NULL;
+err:
+	stmmac_dev->stats_count = 0;
+	return -ENOMEM;
 }
 
 void stmmac_ioss_stats_deinit(struct ioss_device *idev)
@@ -68,6 +73,9 @@ void stmmac_ioss_stats_deinit(struct ioss_device *idev)
 
 	kfree(stmmac_dev->stats_strings);
 	kfree(stmmac_dev->stats_data);
+	stmmac_dev->stats_strings = NULL;
+	stmmac_dev->stats_data = NULL;
+	stmmac_dev->stats_count = 0;
 }
 
 static u64 get_stats_data(const char *name, u64 data[], const u8 *strings_data, int scount)
@@ -103,9 +111,9 @@ static void update_ethtool_stats(struct ioss_device *idev)
 
 	stats_count = ops->get_sset_count(idev->net_dev, ETH_SS_STATS);
 	if (stats_count != stmmac_dev->stats_count) {
-		ioss_dev_err(idev, "Stats count mismatch: expected %d, got %d",
-			     stmmac_dev->stats_count, stats_count);
-		return;
+		stmmac_ioss_stats_deinit(idev);
+		if (stmmac_ioss_stats_init(idev) || !stmmac_dev->stats_count)
+			return;
 	}
 
 	ops->get_ethtool_stats(idev->net_dev, NULL, stmmac_dev->stats_data);
@@ -113,103 +121,260 @@ static void update_ethtool_stats(struct ioss_device *idev)
 	stmmac_dev->stats_last_update = now;
 }
 
-int stmmac_ioss_device_statistics(struct ioss_device *idev, struct ioss_device_stats *statistics)
+static int stmmac_ioss_get_stats_snapshot(struct ioss_device *idev,
+					  const struct ioss_ethtool_stats *estats,
+					  struct stmmac_ioss_device **stmmac_dev,
+					  u64 **stats_data)
 {
-	struct stmmac_ioss_device *stmmac_dev = idev->private;
+	*stmmac_dev = idev->private;
 
-	if (!stmmac_dev)
+	if (!*stmmac_dev)
 		return -ENODEV;
 
-	update_ethtool_stats(idev);
-
-	statistics->emac_rx_packets =
-		get_stats_data("mmc_rx_framecount_gb", stmmac_dev->stats_data,
-			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
-	statistics->emac_tx_packets =
-		get_stats_data("mmc_tx_framecount_gb", stmmac_dev->stats_data,
-			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
-	statistics->emac_rx_bytes =
-		get_stats_data("mmc_rx_octetcount_gb", stmmac_dev->stats_data,
-			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
-	statistics->emac_tx_bytes =
-		get_stats_data("mmc_tx_octetcount_gb", stmmac_dev->stats_data,
-			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
-	statistics->emac_rx_drops =
-		get_stats_data("mmc_rx_fifo_overflow", stmmac_dev->stats_data,
-			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
-	statistics->emac_rx_pause_frames =
-		get_stats_data("mmc_rx_pause_frames", stmmac_dev->stats_data,
-			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
-	statistics->emac_tx_pause_frames =
-		get_stats_data("mmc_tx_pause_frame", stmmac_dev->stats_data,
-			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	if (estats) {
+		if (!estats->data || estats->count != (*stmmac_dev)->stats_count)
+			return -EINVAL;
+		*stats_data = estats->data;
+	} else {
+		update_ethtool_stats(idev);
+		*stats_data = (*stmmac_dev)->stats_data;
+	}
 
 	return 0;
 }
 
-int stmmac_ioss_channel_statistics(struct ioss_channel *ch, struct ioss_channel_stats *statistics)
+static void stmmac_ioss_fill_device_statistics(struct stmmac_ioss_device *stmmac_dev,
+					       struct ioss_device_stats *statistics,
+					       u64 *stats_data)
 {
-	struct ioss_device *idev = ioss_ch_dev(ch);
-	struct stmmac_ioss_device *stmmac_dev = idev->private;
+	statistics->emac_rx_packets =
+		get_stats_data("mmc_rx_framecount_gb", stats_data,
+			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	statistics->emac_tx_packets =
+		get_stats_data("mmc_tx_framecount_gb", stats_data,
+			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	statistics->emac_rx_bytes =
+		get_stats_data("mmc_rx_octetcount_gb", stats_data,
+			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	statistics->emac_tx_bytes =
+		get_stats_data("mmc_tx_octetcount_gb", stats_data,
+			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	statistics->emac_rx_drops =
+		get_stats_data("mmc_rx_fifo_overflow", stats_data,
+			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	statistics->emac_rx_pause_frames =
+		get_stats_data("mmc_rx_pause_frames", stats_data,
+			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	statistics->emac_tx_pause_frames =
+		get_stats_data("mmc_tx_pause_frame", stats_data,
+			       stmmac_dev->stats_strings, stmmac_dev->stats_count);
+}
+
+static void stmmac_ioss_fill_channel_statistics(struct ioss_channel *ch,
+						struct stmmac_ioss_device *stmmac_dev,
+						struct ioss_channel_stats *statistics,
+						u64 *stats_data)
+{
 	char stat_name[ETH_GSTRING_LEN];
-
-	if (!stmmac_dev)
-		return -ENODEV;
-
-	update_ethtool_stats(idev);
 
 	if (ch->direction == IOSS_CH_DIR_RX) {
 		snprintf(stat_name, sizeof(stat_name), "rx_buf_unav_irq[%d]", ch->id);
 		statistics->desc_unavail =
-			get_stats_data(stat_name, stmmac_dev->stats_data,
+			get_stats_data(stat_name, stats_data,
 				       stmmac_dev->stats_strings, stmmac_dev->stats_count);
 
 		statistics->overflow_error =
-			get_stats_data("mmc_rx_fifo_overflow", stmmac_dev->stats_data,
+			get_stats_data("mmc_rx_fifo_overflow", stats_data,
 				       stmmac_dev->stats_strings, stmmac_dev->stats_count);
 	} else {
 		statistics->underflow_error =
-			get_stats_data("tx_underflow", stmmac_dev->stats_data,
+			get_stats_data("tx_underflow", stats_data,
 				       stmmac_dev->stats_strings, stmmac_dev->stats_count);
 	}
+}
+
+static void stmmac_ioss_fill_channel_status(struct ioss_channel *ch,
+					    struct stmmac_ioss_device *stmmac_dev,
+					    struct ioss_channel_status *status,
+					    u64 *stats_data)
+{
+	struct stmmac_api_channel *stmmac_ch = ch->private;
+	char stat_name[ETH_GSTRING_LEN];
+
+	status->head_ptr = stmmac_ch->ring_base_dma_addr;
+
+	if (ch->direction == IOSS_CH_DIR_RX) {
+		snprintf(stat_name, sizeof(stat_name), "rx_desc_tail_lptr[%d]", ch->id);
+		status->tail_ptr = get_stats_data(stat_name, stats_data,
+						  stmmac_dev->stats_strings,
+						  stmmac_dev->stats_count);
+	} else {
+		snprintf(stat_name, sizeof(stat_name), "tx_desc_tail_lptr[%d]", ch->id);
+		status->tail_ptr = get_stats_data(stat_name, stats_data,
+						  stmmac_dev->stats_strings,
+						  stmmac_dev->stats_count);
+	}
+}
+
+static int __stmmac_ioss_device_statistics(struct ioss_device *idev,
+					   struct ioss_device_stats *statistics,
+					   const struct ioss_ethtool_stats *estats)
+{
+	struct stmmac_ioss_device *stmmac_dev;
+	u64 *stats_data;
+	int rc;
+
+	rc = stmmac_ioss_get_stats_snapshot(idev, estats, &stmmac_dev, &stats_data);
+	if (rc)
+		return rc;
+
+	stmmac_ioss_fill_device_statistics(stmmac_dev, statistics,
+					   stats_data);
 
 	return 0;
 }
 
-int stmmac_ioss_channel_status(struct ioss_channel *ch, struct ioss_channel_status *status)
+int stmmac_ioss_device_statistics(struct ioss_device *idev,
+				  struct ioss_device_stats *statistics)
+{
+	return __stmmac_ioss_device_statistics(idev, statistics, NULL);
+}
+
+int stmmac_ioss_device_statistics_ethtool(struct ioss_device *idev,
+					  struct ioss_device_stats *statistics,
+					  const struct ioss_ethtool_stats *estats)
+{
+	return __stmmac_ioss_device_statistics(idev, statistics, estats);
+}
+
+static int __stmmac_ioss_channel_statistics(struct ioss_channel *ch,
+					    struct ioss_channel_stats *statistics,
+					    const struct ioss_ethtool_stats *estats)
 {
 	struct ioss_device *idev = ioss_ch_dev(ch);
-	struct stmmac_ioss_device *stmmac_dev = idev->private;
-	struct stmmac_api_channel *stmmac_ch = ch->private;
-	char stat_name[ETH_GSTRING_LEN];
+	struct stmmac_ioss_device *stmmac_dev;
+	u64 *stats_data;
+	int rc;
 
-	if (!stmmac_dev || !stmmac_ch)
-		return -ENODEV;
+	rc = stmmac_ioss_get_stats_snapshot(idev, estats, &stmmac_dev, &stats_data);
+	if (rc)
+		return rc;
 
-	status->ring_size = stmmac_ch->ring_size;
+	stmmac_ioss_fill_channel_statistics(ch, stmmac_dev, statistics, stats_data);
 
-	update_ethtool_stats(idev);
+	return 0;
+}
 
-	status->interrupt_modc = ch->event.mod_count_max;
-	status->interrupt_modt = (u64)ch->event.mod_usecs_max * 1000ULL;
+int stmmac_ioss_channel_statistics(struct ioss_channel *ch,
+				   struct ioss_channel_stats *statistics)
+{
+	return __stmmac_ioss_channel_statistics(ch, statistics, NULL);
+}
 
-	if (ch->direction == IOSS_CH_DIR_RX) {
-		snprintf(stat_name, sizeof(stat_name), "rx_desc_laddr[%d]", ch->id);
-		status->head_ptr = get_stats_data(stat_name, stmmac_dev->stats_data,
-						  stmmac_dev->stats_strings, stmmac_dev->stats_count);
+int stmmac_ioss_channel_statistics_ethtool(struct ioss_channel *ch,
+					   struct ioss_channel_stats *statistics,
+					   const struct ioss_ethtool_stats *estats)
+{
+	return __stmmac_ioss_channel_statistics(ch, statistics, estats);
+}
 
-		snprintf(stat_name, sizeof(stat_name), "rx_desc_tail_lptr[%d]", ch->id);
-		status->tail_ptr = get_stats_data(stat_name, stmmac_dev->stats_data,
-						  stmmac_dev->stats_strings, stmmac_dev->stats_count);
-	} else {
-		snprintf(stat_name, sizeof(stat_name), "tx_desc_laddr[%d]", ch->id);
-		status->head_ptr = get_stats_data(stat_name, stmmac_dev->stats_data,
-						  stmmac_dev->stats_strings, stmmac_dev->stats_count);
+static int __stmmac_ioss_channel_status(struct ioss_channel *ch,
+					struct ioss_channel_status *status,
+					const struct ioss_ethtool_stats *estats)
+{
+	struct ioss_device *idev = ioss_ch_dev(ch);
+	struct stmmac_ioss_device *stmmac_dev;
+	u64 *stats_data;
+	int rc;
 
-		snprintf(stat_name, sizeof(stat_name), "tx_desc_tail_lptr[%d]", ch->id);
-		status->tail_ptr = get_stats_data(stat_name, stmmac_dev->stats_data,
-						  stmmac_dev->stats_strings, stmmac_dev->stats_count);
+	rc = stmmac_ioss_get_stats_snapshot(idev, estats, &stmmac_dev, &stats_data);
+	if (rc)
+		return rc;
+
+	stmmac_ioss_fill_channel_status(ch, stmmac_dev, status, stats_data);
+
+	return 0;
+}
+
+int stmmac_ioss_channel_status(struct ioss_channel *ch,
+			       struct ioss_channel_status *status)
+{
+	return __stmmac_ioss_channel_status(ch, status, NULL);
+}
+
+int stmmac_ioss_channel_status_ethtool(struct ioss_channel *ch,
+				       struct ioss_channel_status *status,
+				       const struct ioss_ethtool_stats *estats)
+{
+	return __stmmac_ioss_channel_status(ch, status, estats);
+}
+
+int stmmac_ioss_get_mmc_counter_value(struct ioss_device *idev,
+				      struct ioss_device_stats *statistics)
+{
+	u64 *data;
+	u8 *strings;
+	int strings_count = 0;
+	struct ethtool_stats stats;
+	struct ioss_interface *iface = &idev->interface;
+	const struct ethtool_ops *ops = iface->ethtool_ops_real;
+
+	ioss_dev_dbg(idev, "Enter");
+
+	if (!ops || !ops->get_sset_count ||
+	    !ops->get_ethtool_stats || !ops->get_strings)
+		return -EOPNOTSUPP;
+
+	strings_count = ops->get_sset_count(idev->net_dev, ETH_SS_STATS);
+
+	data = kcalloc(strings_count, sizeof(u64), GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+
+	strings = kcalloc(strings_count, ETH_GSTRING_LEN, GFP_KERNEL);
+	if (!strings) {
+		kfree_sensitive(data);
+		return -ENOMEM;
 	}
+
+	memset(&stats, 0, sizeof(stats));
+	stats.n_stats = strings_count;
+
+	ops->get_ethtool_stats(idev->net_dev, &stats, data);
+
+	ops->get_strings(idev->net_dev, ETH_SS_STATS, strings);
+
+	statistics->emac_rx_packets =
+		get_stats_data("mmc_rx_framecount_gb", data, strings, strings_count);
+	statistics->emac_tx_packets =
+		get_stats_data("mmc_tx_framecount_gb", data, strings, strings_count);
+	statistics->emac_rx_bytes =
+		get_stats_data("mmc_rx_octetcount_gb", data, strings, strings_count);
+	statistics->emac_tx_bytes =
+		get_stats_data("mmc_tx_octetcount_gb", data, strings, strings_count);
+	statistics->emac_rx_pause_frames =
+		get_stats_data("mmc_rx_pause_frames", data, strings, strings_count);
+	statistics->emac_tx_pause_frames =
+		get_stats_data("mmc_tx_pause_frame", data, strings, strings_count);
+	statistics->emac_rx_drops =
+		get_stats_data("mmc_rx_discard_frames_gb", data, strings, strings_count);
+	statistics->emac_rx_multicast_packets =
+		get_stats_data("mmc_rx_multicastframe_g", data, strings, strings_count);
+	statistics->emac_tx_errors =
+		get_stats_data("mmc_tx_underflow_error", data, strings, strings_count);
+	statistics->emac_rx_errors =
+		get_stats_data("mmc_rx_length_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_crc_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_align_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_run_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_jabber_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_watchdog_error", data, strings, strings_count) +
+		get_stats_data("mmc_rx_packet_assembly_err_cntr", data, strings, strings_count) +
+		get_stats_data("mmc_rx_packet_smd_err_cntr", data, strings, strings_count) +
+		get_stats_data("mmc_rx_fifo_overflow", data, strings, strings_count);
+
+	kfree_sensitive(data);
+	kfree_sensitive(strings);
 
 	return 0;
 }

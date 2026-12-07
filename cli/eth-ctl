@@ -1,0 +1,488 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+
+set -e
+
+EINVAL=22
+ENOENT=2
+
+# Use indexed tables because the target device uses Bash 3, which does not
+# support associative arrays.
+EMAC_ID=0
+PCS_ID=1
+SERDES_ID=2
+PLATFORM_DEVICES_ID=3
+EMAC_STATE_DIR="/tmp/eth-ctl"
+
+SYSFS_DIRS=(
+	[0]="/sys/bus/platform/drivers/qcom-ethqos"
+	[1]="/sys/bus/platform/drivers/dwxpcs"
+	[2]="/sys/bus/platform/drivers/phy-qcom-serdes-eth"
+	[3]="/sys/bus/platform/devices"
+)
+
+DEVICE_SUFFIXES=(
+	[0]=",emac"
+	[1]=".pcs"
+	[2]=".serdes"
+)
+
+print_usage() {
+	echo "
+Usage:
+	eth-ctl <action> <dev> [optional params]
+
+	eth-ctl configure DEV [CONFIG-PARAMS]
+
+		CONFIG-PARAMS := [ --ipa-offload <enable|disable> ]
+
+	eth-ctl enable-ipa DEV
+	eth-ctl disable-ipa DEV
+
+	eth-ctl show DEV
+
+	eth-ctl unbind DEV
+
+	eth-ctl bind DEV
+	"
+}
+
+file_exists() {
+	local file="$1"
+
+	if [ ! -f "$file" ]; then
+		echo "$file - File does not exist"
+		return $ENOENT
+	else
+		return 0
+	fi
+}
+
+get_device_id() {
+	case "$1" in
+		emac) echo "$EMAC_ID" ;;
+		pcs) echo "$PCS_ID" ;;
+		serdes) echo "$SERDES_ID" ;;
+		platform_devices) echo "$PLATFORM_DEVICES_ID" ;;
+		*)
+			echo "$1 - Unsupported device type" >&2
+			return $EINVAL
+			;;
+	esac
+}
+
+get_emac_state_file() {
+	local interface="$1"
+
+	case "$interface" in
+		""|*/*)
+			echo "$interface - Invalid interface name" >&2
+			return $EINVAL
+			;;
+	esac
+
+	echo "$EMAC_STATE_DIR/$interface.emac"
+}
+
+store_emac_index() {
+	local interface="$1"
+	local index="$2"
+	local state_file
+
+	if ! state_file=$(get_emac_state_file "$interface"); then
+		return $EINVAL
+	fi
+
+	if ! mkdir -p "$EMAC_STATE_DIR" ||
+		! printf '%s\n' "$index" > "$state_file"; then
+		echo "$interface - Unable to store EMAC instance" >&2
+		return $EINVAL
+	fi
+}
+
+load_emac_index() {
+	local interface="$1"
+	local state_file
+	local index
+
+	if ! state_file=$(get_emac_state_file "$interface"); then
+		return $EINVAL
+	fi
+
+	if [[ ! -f "$state_file" ]]; then
+		return $ENOENT
+	fi
+
+	if ! index=$(cat "$state_file") ||
+		[[ ! "$index" =~ ^[0-9]+$ ]]; then
+		echo "$interface - Invalid stored EMAC instance" >&2
+		return $EINVAL
+	fi
+
+	echo "$index"
+}
+
+clear_emac_index() {
+	local interface="$1"
+	local state_file
+
+	if ! state_file=$(get_emac_state_file "$interface"); then
+		return $EINVAL
+	fi
+
+	rm -f "$state_file"
+}
+
+is_iemac() {
+	local interface="$1"
+	local device="/sys/class/net/$interface/device"
+	local emac_dir="${SYSFS_DIRS[$EMAC_ID]}"
+
+	if [[ ! -e "$device" ]]; then
+		echo "$interface - Network interface does not exist" >&2
+		return $ENOENT
+	fi
+
+	if [[ ! -e "$device/driver" ]] ||
+		[[ ! "$device/driver" -ef "$emac_dir" ]]; then
+		echo "$interface - Not an iemac interface" >&2
+		return $EINVAL
+	fi
+
+	return 0
+}
+
+get_emac_index() {
+	local interface="$1"
+	local device_path
+	local device_name
+
+	device_path=$(readlink -f "/sys/class/net/$interface/device") || {
+		echo "$interface - Unable to resolve interface device" >&2
+		return $ENOENT
+	}
+	device_name="${device_path##*/}"
+
+	if [[ "$device_name" =~ (^|[,._-])emac([0-9]+)$ ]]; then
+		echo "${BASH_REMATCH[2]}"
+		return 0
+	fi
+
+	echo "$interface - Unable to determine EMAC instance" >&2
+	return $EINVAL
+}
+
+find_drv_node() {
+	local device_type="$1"
+	local index="$2"
+	local node
+	local device_id
+	local platform_devices_dir="${SYSFS_DIRS[$PLATFORM_DEVICES_ID]}"
+
+	if ! device_id=$(get_device_id "$device_type"); then
+		return $EINVAL
+	fi
+
+	local suffix="${DEVICE_SUFFIXES[$device_id]}$index"
+	local -a matches=("$platform_devices_dir"/*"$suffix")
+
+	node="${matches[0]}"
+
+	if [[ ! -e "$node" ]]; then
+		echo "$platform_devices_dir - No node found matching *${suffix}" >&2
+		return $ENOENT
+	fi
+
+	echo "${node##*/}"
+	return 0
+}
+
+unbind_device() {
+	local device_type="$1"
+	local node="$2"
+	local device_id
+
+	if ! device_id=$(get_device_id "$device_type"); then
+		return $EINVAL
+	fi
+
+	if ! echo "$node" > "${SYSFS_DIRS[$device_id]}/unbind"; then
+		echo "Failed to unbind $device_type: $node" >&2
+		return $EINVAL
+	fi
+}
+
+unbind_driver() {
+	local device_type="$1"
+	local index="$2"
+	local node
+
+	if ! node=$(find_drv_node "$device_type" "$index"); then
+		return $ENOENT
+	fi
+
+	unbind_device "$device_type" "$node"
+}
+
+bind_device() {
+	local device_type="$1"
+	local node="$2"
+	local device_id
+
+	if ! device_id=$(get_device_id "$device_type"); then
+		return $EINVAL
+	fi
+
+	if ! echo "$node" > "${SYSFS_DIRS[$device_id]}/bind"; then
+		echo "Failed to bind $device_type: $node" >&2
+		return $EINVAL
+	fi
+}
+
+bind_driver() {
+	local device_type="$1"
+	local index="$2"
+	local node
+
+	if ! node=$(find_drv_node "$device_type" "$index"); then
+		return $ENOENT
+	fi
+
+	bind_device "$device_type" "$node"
+}
+
+unbind_emac() {
+	local index="$1"
+
+	if ! unbind_driver emac "$index" ||
+		! unbind_driver pcs "$index" ||
+		! unbind_driver serdes "$index"; then
+		return $EINVAL
+	fi
+}
+
+bind_emac() {
+	local index="$1"
+
+	if ! bind_driver serdes "$index"; then
+		return $EINVAL
+	fi
+
+	sleep 1
+
+	if ! bind_driver pcs "$index" ||
+		! bind_driver emac "$index"; then
+		return $EINVAL
+	fi
+}
+
+unbind_ethernet() {
+	local interface="$1"
+	local index
+
+	if ! is_iemac "$interface"; then
+		return $EINVAL
+	fi
+
+	if ! index=$(get_emac_index "$interface"); then
+		return $EINVAL
+	fi
+
+	if ! store_emac_index "$interface" "$index"; then
+		return $EINVAL
+	fi
+
+	if ! unbind_emac "$index"; then
+		return $EINVAL
+	fi
+
+	echo "Unbound $interface (emac=$index)"
+}
+
+bind_ethernet() {
+	local interface="$1"
+	local index
+
+	if ! index=$(get_emac_index "$interface" 2>/dev/null); then
+		if ! index=$(load_emac_index "$interface"); then
+			echo "$interface - Unable to determine EMAC instance" >&2
+			return $EINVAL
+		fi
+	fi
+
+	if ! bind_emac "$index"; then
+		return $EINVAL
+	fi
+
+	if ! clear_emac_index "$interface"; then
+		echo "$interface - Warning: unable to clear stored EMAC instance" >&2
+	fi
+
+	echo "Bound $interface (emac=$index)"
+}
+
+set_ipa_offload() {
+	local ipa_offload="$1"
+	local file="/sys/class/net/$interface/suspend_ipa_offload"
+	local disable_ioss_auto_resume_file="/sys/class/net/$interface/disable_ioss_auto_resume"
+
+	file_exists "$file"
+	if [ $? -eq $ENOENT ]; then
+		return $EINVAL
+	fi
+
+	file_exists "$disable_ioss_auto_resume_file"
+	if [ $? -eq $ENOENT ]; then
+		return $EINVAL
+	fi
+
+	if [[ "$ipa_offload" == "enable" ]]; then
+		echo 0 > /sys/class/net/$interface/disable_ioss_auto_resume
+		echo 0 > /sys/class/net/$interface/suspend_ipa_offload
+	elif [[ "$ipa_offload" == "disable" ]]; then
+		echo 1 > /sys/class/net/$interface/suspend_ipa_offload
+		echo 1 > /sys/class/net/$interface/disable_ioss_auto_resume
+	else
+		echo "Invalid value - $ipa_offload for configuring IPA offload"
+	fi
+
+	return 0
+}
+
+add_configuration() {
+	local ipa_offload=""
+
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+			"--ipa-offload")
+				shift
+				if [[ $# -gt 0 ]]; then
+					ipa_offload="$1"
+					shift
+				fi
+				;;
+			*)
+				echo "Unknown option $1"
+				print_usage
+				return $EINVAL
+		esac
+	done
+
+	if [[ -z "$ipa_offload" ]]; then
+		echo "Empty configuration command"
+		print_usage
+		return $EINVAL
+	fi
+
+	set_ipa_offload "$ipa_offload"
+	return $?
+}
+
+configure() {
+	if [[ $# -lt 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	interface="$1"
+	shift
+
+	add_configuration $@
+	return $?
+}
+
+enable_ipa() {
+	if [[ $# -ne 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	interface="$1"
+	set_ipa_offload "enable"
+}
+
+disable_ipa() {
+	if [[ $# -ne 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	interface="$1"
+	set_ipa_offload "disable"
+}
+
+show() {
+	if [[ $# -lt 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	local interface="$1"
+	shift
+
+	if [[ $# -gt 0 ]]; then
+		echo "Unexpected extra arguments"
+		print_usage
+		return $EINVAL
+	fi
+
+	local file="/sys/class/net/$interface/suspend_ipa_offload"
+	file_exists "$file"
+
+	if [ $? -eq $ENOENT ]; then
+		return $EINVAL
+	fi
+
+	local ipa_offload=$(cat "$file")
+
+	if [[ "$ipa_offload" == 0 ]]; then
+		echo "IPA Offload: Enabled"
+	else
+		echo "IPA offload: Disabled"
+	fi
+
+	return 0
+}
+
+do_unbind() {
+	if [[ $# -ne 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	unbind_ethernet "$1"
+	return $?
+}
+
+do_bind() {
+	if [[ $# -ne 1 ]]; then
+		print_usage
+		return $EINVAL
+	fi
+
+	bind_ethernet "$1"
+	return $?
+}
+
+if [ "$1" == "configure" ]; then
+	shift
+	configure "$@"
+elif [ "$1" == "show" ]; then
+	shift
+	show "$@"
+elif [ "$1" == "unbind" ]; then
+	shift
+	do_unbind "$@"
+elif [ "$1" == "bind" ]; then
+	shift
+	do_bind "$@"
+elif [ "$1" == "enable-ipa" ]; then
+	shift
+	enable_ipa "$@"
+elif [ "$1" == "disable-ipa" ]; then
+	shift
+	disable_ipa "$@"
+else
+	print_usage
+fi

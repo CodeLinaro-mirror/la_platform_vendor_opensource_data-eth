@@ -416,8 +416,12 @@ static struct ioss_driver_ops stmmac_ioss_ops = {
 	.disable_event = stmmac_ioss_disable_event,
 	.get_device_statistics = stmmac_ioss_device_statistics,
 	.get_channel_statistics = stmmac_ioss_channel_statistics,
+	.get_channel_statistics_ethtool = stmmac_ioss_channel_statistics_ethtool,
 	.get_channel_status = stmmac_ioss_channel_status,
+	.get_channel_status_ethtool = stmmac_ioss_channel_status_ethtool,
+	.get_device_statistics_ethtool = stmmac_ioss_device_statistics_ethtool,
 	.update_skb = stmmac_ioss_update_skb,
+	.get_mmc_counter_value = stmmac_ioss_get_mmc_counter_value,
 #if IOSS_API_VER >= 11 && STMMAC_API_VER >= 2
 	.receive_skb = stmmac_ioss_receive_skb,
 	.xmit_done = stmmac_ioss_xmit_done,

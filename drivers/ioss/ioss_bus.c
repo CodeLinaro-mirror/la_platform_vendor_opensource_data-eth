@@ -12,6 +12,7 @@
 
 #define MAX_IOSS_DEVICES 10
 #define MAX_IOSS_DRIVERS 10
+#define IOSS_RADIO_GID 1001
 
 struct ioss_device *ioss_devices[MAX_IOSS_DEVICES];
 struct ioss_driver *ioss_drivers[MAX_IOSS_DRIVERS];
@@ -195,7 +196,7 @@ static ssize_t store_disable_ioss_auto_resume(struct device *dev,
 	return size;
 }
 
-static DEVICE_ATTR(suspend_ipa_offload, S_IWUSR | S_IRUGO,
+static DEVICE_ATTR(suspend_ipa_offload, S_IWUSR | S_IWGRP | S_IRUGO,
 		show_suspend_ipa_offload, store_suspend_ipa_offload);
 
 static DEVICE_ATTR(disable_ioss_auto_resume, S_IWUSR | S_IRUGO,
@@ -314,6 +315,15 @@ static int ioss_bus_probe(struct device *dev)
 				&dev_attr_suspend_ipa_offload.attr);
 	if (rc) {
 		ioss_dev_err(idev, "unable to create suspend_ipa_offload node");
+		goto err_create_sysfs;
+	}
+
+	rc = sysfs_file_change_owner(&idev->net_dev->dev.kobj,
+				     "suspend_ipa_offload", GLOBAL_ROOT_UID,
+				     KGIDT_INIT(IOSS_RADIO_GID));
+	if (rc) {
+		ioss_dev_err(idev,
+			     "unable to change owner of suspend_ipa_offload node");
 		goto err_create_sysfs;
 	}
 
@@ -580,8 +590,13 @@ struct device_type ioss_idev_type = {
 };
 EXPORT_SYMBOL_GPL(ioss_idev_type);
 
+static void ioss_iface_release(struct device *dev)
+{
+}
+
 struct device_type ioss_iface_type = {
 	.name = "ioss_interface",
+	.release = ioss_iface_release,
 };
 EXPORT_SYMBOL_GPL(ioss_iface_type);
 
@@ -739,6 +754,9 @@ void ioss_bus_free_idev(struct ioss_device *idev)
 
 	kfree_sensitive(iface->ioss_priv);
 
+	if (iface->dev.kobj.state_initialized)
+		put_device(&iface->dev);
+
 	for (i = 0; i < ARRAY_SIZE(ioss_devices); i++) {
 		if (ioss_devices[i] == idev) {
 			ioss_devices[i] = NULL;
@@ -770,6 +788,9 @@ int ioss_bus_register_iface(struct ioss_interface *iface,
 {
 	struct ioss_device *idev = ioss_iface_dev(iface);
 
+	if (!iface->dev.kobj.state_initialized)
+		device_initialize(&iface->dev);
+
 	dev_hold(net_dev);
 
 	iface->dev.parent = &net_dev->dev;
@@ -779,14 +800,14 @@ int ioss_bus_register_iface(struct ioss_interface *iface,
 	dev_set_name(&iface->dev, "%s-%s",
 			dev_name(&idev->dev), net_dev->name);
 
-	return device_register(&iface->dev);
+	return device_add(&iface->dev);
 }
 
 void ioss_bus_unregister_iface(struct ioss_interface *iface)
 {
 	struct net_device *net_dev = ioss_iface_to_netdev(iface);
 
-	device_unregister(&iface->dev);
+	device_del(&iface->dev);
 	iface->dev.parent = NULL;
 	dev_put(net_dev);
 }
