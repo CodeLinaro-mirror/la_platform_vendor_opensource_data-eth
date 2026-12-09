@@ -237,7 +237,7 @@ static int set_param_interface(const char *param,
 		return -ENOMEM;
 
 	/* Check if interface exists in network stack */
-	net_dev = netdev_get_by_name(&init_net, param, NULL, GFP_KERNEL);
+	net_dev = dev_get_by_name(&init_net, param);
 	if (!net_dev) {
 		pr_info("Interface %s not yet created, will register when it comes up\n",
 			param);
@@ -246,7 +246,7 @@ static int set_param_interface(const char *param,
 
 	/* Interface exists, register it now */
 	ret = register_interface_device(iface, net_dev);
-	netdev_put(net_dev, NULL);
+	dev_put(net_dev);
 
 	return ret;
 }
